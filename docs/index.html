@@ -118,6 +118,7 @@ h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
     <div class="row">
       <button class="btn on" data-f="M5">M5</button>
       <button class="btn" data-f="H1">H1</button>
+      <button class="btn" data-f="M15" style="display:none">M15</button>
       <button class="btn z" id="zin">+</button>
       <button class="btn z" id="zout">−</button>
     </div>
@@ -143,12 +144,12 @@ h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
 </div>
 
 <script>
-let DATA=null,frame="M5",cur="gold",NC={M5:60,H1:60};
+let DATA=null,frame="M5",cur="gold",NC={M5:60,H1:60,M15:60};
 let SEL=null,HITS=[];   // SEL = gewählte Zone ({k, tf}), HITS = Klickflächen der gezeichneten Zonen
-let POS={M5:null,H1:null}; // POS = Zeit der linken Kerze im Ausschnitt (null = ganz rechts, neueste Kerze)
+let POS={M5:null,H1:null,M15:null}; // POS = Zeit der linken Kerze im Ausschnitt (null = ganz rechts, neueste Kerze)
 let labelsDrawn=[];
 const STEPS=[30,45,60,90,150];
-const CONF={M5:12,H1:6};
+const CONF={M5:12,H1:6,M15:12};
 const STRONG=1.5; // Bestätigungskerze muss so groß sein wie der Impuls (x Durchschnittskörper der letzten 20)
 function bodyAvg(cs,j){let s=0,n=0;for(let q=Math.max(0,j-20);q<j;q++){s+=Math.abs(cs[q].c-cs[q].o);n++;}return n?s/n:0;}
 // Ansicht merken (Markt, Zeitrahmen, Reiter), damit Neuladen (Wischen nach unten) dort weitermacht
@@ -156,7 +157,7 @@ let UIV="mk";
 function saveUI(){try{localStorage.setItem("ui",JSON.stringify({m:cur,f:frame,v:UIV}));}catch(e){}}
 try{
   const s=JSON.parse(localStorage.getItem("ui")||"null");
-  if(s){if(s.m)cur=s.m;if(s.f==="M5"||s.f==="H1")frame=s.f;if(s.v==="mk"||s.v==="st")UIV=s.v;}
+  if(s){if(s.m)cur=s.m;if(s.f==="M5"||s.f==="H1"||s.f==="M15")frame=s.f;if(s.v==="mk"||s.v==="st")UIV=s.v;}
   else{const old=localStorage.getItem("mk");if(old)cur=old;}
 }catch(e){}
 const cv=document.getElementById("cv");
@@ -248,7 +249,7 @@ function applyLink(){
     const k=p.get("m"),tf=p.get("tf"),z=p.get("z");
     if(!k||!DATA||!VALID().some(x=>x.key===k))return false;
     cur=k;
-    if(tf==="M5"||tf==="H1")frame=tf;
+    if(tf==="M5"||tf==="H1"||tf==="M15")frame=tf;
     if(z)SEL={k:z,tf:frame};
     try{history.replaceState(null,"",location.pathname);}catch(e){}
     return true;
@@ -805,6 +806,12 @@ $("att").addEventListener("click",e=>{
 
 function render(){
   if(!DATA)return;
+  // M15 nur, wenn der Markt diesen Reiter hat. Sonst Knopf ausblenden und auf M5 zurück.
+  const mm=DATA.markets.find(x=>x.key===cur);
+  const has15=!!(mm&&mm.frames&&mm.frames.M15);
+  const b15=document.querySelector('button[data-f="M15"]');
+  if(b15)b15.style.display=has15?"":"none";
+  if(frame==="M15"&&!has15){frame="M5";document.querySelectorAll("button[data-f]").forEach(b=>b.classList.toggle("on",b.dataset.f===frame));}
   const err=[];
   [statsView,overview,attBar,info,summary,list,draw,zoneDetail].forEach(fn=>{
     try{fn();}catch(e){err.push(fn.name+": "+e.message);console.error(e);}
