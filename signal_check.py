@@ -23,7 +23,7 @@ STRONG = 1.5
 FVG_MIN = 0.25    # Fair Value Gap muss mindestens so gross sein wie dieser Anteil der durchschnittlichen Kerzenkoerper
 GROUP_MAX = 2     # so viele kleine Fortsetzungskerzen duerfen zwischen Block und Impuls liegen
 ADJACENT = True   # Orderblock muss die Kerze direkt vor dem Impuls sein (dann hängt das FVG am Block)
-CONF_WAIT = {"M5": 12, "H1": 6}   # Kerzen nach dem ersten Antest, in denen die Bestaetigung kommen darf (nie auf der Antest-Kerze selbst)
+CONF_WAIT = {"M5": 12, "H1": 6, "M15": 12}   # M15 nur Anzeige. Kerzen nach dem ersten Antest, in denen die Bestaetigung kommen darf (nie auf der Antest-Kerze selbst)
 SWING = 10
 SHOW = 150
 WINDOW_MIN = 30
@@ -836,6 +836,34 @@ def _dublette(b, zonen):
     return False
 
 
+def m15_frame(h, epic, levels, trend, dec, now, day_start):
+    """M15 nur zur Anzeige: Orderblöcke mit der lockeren Erkennung wie auf M5. Keine Meldung, keine Statistik,
+    keine Order. Der Frame wird nicht in dfs aufgenommen, damit Alarme und Statistik ihn nicht sehen."""
+    m15_full = get_candles(h, epic, "MINUTE_15")
+    df = m15_full.iloc[:-1].reset_index(drop=True)
+    if len(df) < 60:
+        return None
+    tf, unit2 = "M15", "letzten 12 Std."
+    blocks = find_blocks(df, loose=True)
+    first_t = int(m15_full.iloc[-SHOW:].iloc[0].time.timestamp())
+    times = [int(x.timestamp()) for x in df.time]
+    gueltig = [b for b in blocks if (b["adj"] or not ADJACENT) and (b["fvg"] or not b["fvg_known"])]
+    vis = [b for b in gueltig if b["t"] >= first_t and b["status"] != "ungueltig"]
+    day = [b for b in gueltig if b["t"] >= day_start]
+    src = m15_full[m15_full.time >= pd.Timestamp(min(day_start, first_t), unit="s", tz="UTC")]
+    candles = [{
+        "t": int(r.time.timestamp()),
+        "o": round(float(r.open), dec), "h": round(float(r.high), dec),
+        "l": round(float(r.low), dec), "c": round(float(r.close), dec),
+    } for r in src.itertuples()]
+    return {"candles": candles,
+            "blocks": [zone_out(b, df, times, levels, unit2, tf, trend, dec) for b in vis],
+            "day": [zone_out(b, df, times, levels, unit2, tf, trend, dec) for b in day],
+            "day_start": day_start,
+            "anzeige": [anzeige_out(b, dec, trend) for b in blocks
+                        if not b["adj"] and b["status"] != "ungueltig" and b["t"] >= first_t]}
+
+
 def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step, prev_epic):
     notify_ok = notify_ok and key not in STUMM_MARKTE   # stumme Maerkte: keine Telegram-Meldungen
     order =([prev_epic] if prev_epic else []) + [c for c in cands if c != prev_epic]
@@ -1089,6 +1117,13 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                         if b["status"] != "ungueltig" and b["t"] >= first_t]
         frames[tf] = {"candles": candles, "blocks": zones, "day": day_zones, "day_start": day_start,
                       "anzeige": anzeige}
+    # M15: nur Anzeige (kein Alarm, keine Statistik, keine Order). Ein Fehler hier betrifft nur diesen Reiter.
+    try:
+        m15 = m15_frame(h, epic, levels, trend, dec, now, day_start)
+        if m15:
+            frames["M15"] = m15
+    except Exception as e:
+        print(name, "M15-Anzeige-Fehler:", e)
     # LTF-Statistiktest: H1-Zone, Bestaetigung auf M5 (nur Statistik, keine Meldung)
     try:
         ltf_tr = ltf_trades(h1c, m5c, m5_full, blocks["H1"])
