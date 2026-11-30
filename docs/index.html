@@ -548,8 +548,8 @@ function draw(){
     // Keine Box in einer anderen: Eine gestrichelte Zone wird nicht gezeichnet, wenn sie in einer gezeichneten
     // Zone liegt, eine gezeichnete Zone in ihr liegt oder sie in einer groesseren gestrichelten Zone steckt.
     const innen=(z,o)=>o.lo<=z.lo&&z.hi<=o.hi;
-    // gestrichelt wird ausgeblendet, wenn mehr als die Haelfte ihrer Hoehe in einer festen Zone liegt
-    const uebec=(z,o)=>Math.min(z.hi,o.hi)-Math.max(z.lo,o.lo)>0.5*(z.hi-z.lo);
+    // gestrichelt wird ausgeblendet, wenn mehr als 10 % ihrer Hoehe in einer festen Zone liegen (sonst ineinander)
+    const uebec=(z,o)=>Math.min(z.hi,o.hi)-Math.max(z.lo,o.lo)>0.1*(z.hi-z.lo);
     const verdeckt=(z,i)=>solid.some(o=>innen(z,o)||innen(o,z)||uebec(z,o))
       ||anz.some((o,j)=>j!==i&&innen(z,o)&&(o.hi-o.lo>z.hi-z.lo||(o.hi-o.lo===z.hi-z.lo&&j<i)));
     anz.filter((z,i)=>!verdeckt(z,i)).forEach(b=>{
