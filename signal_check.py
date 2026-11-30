@@ -26,6 +26,7 @@ ADJACENT = True   # Orderblock muss die Kerze direkt vor dem Impuls sein (dann h
 CONF_WAIT = {"M5": 12, "H1": 6, "M15": 12}   # M15 nur Anzeige. Kerzen nach dem ersten Antest, in denen die Bestaetigung kommen darf (nie auf der Antest-Kerze selbst)
 SWING = 10
 SHOW = 150
+HIST_TAGE = 3   # Nur Anzeige: gueltige und angetestete Blöcke so viele Tage vor heute stehen in der App (keine Meldung, keine Statistik)
 WINDOW_MIN = 30
 STATS_RULE = "h1-trend"   # Version der Statistikregel (nur Trendrichtung). Aendert sie sich, baut sich die Statistik neu auf
 LOG_KEEP_DAYS = 14   # so lange bleiben einzelne Testtrades in data.json, danach nur noch als Zaehler im Archiv
@@ -842,6 +843,14 @@ def _dublette(b, zonen):
     return False
 
 
+def hist_blocks(blocks, day_start, tf):
+    """Blöcke aus den HIST_TAGE Tagen vor heute, die noch nicht ungültig sind, mit denselben Filtern wie für heute.
+    Nur für die Anzeige: Telegram kann sich auf solche Blöcke beziehen (z. B. Antest heute eines Blocks von gestern)."""
+    lo = day_start - HIST_TAGE * 86400
+    return [b for b in blocks if lo <= b["t"] < day_start and b["status"] != "ungueltig"
+            and (b["adj"] or not ADJACENT) and (b["fvg"] or not b["fvg_known"] or tf == "H1")]
+
+
 def m15_frame(h, epic, levels, trend, dec, now, day_start):
     """M15 nur zur Anzeige: Orderblöcke mit der lockeren Erkennung wie auf M5. Keine Meldung, keine Statistik,
     keine Order. Der Frame wird nicht in dfs aufgenommen, damit Alarme und Statistik ihn nicht sehen."""
@@ -1114,6 +1123,9 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
         # alle gültigen Zonen seit Tagesbeginn (gleiche Filter wie oben), auch ungültige gedämpft, für die Tagesansicht
         day_zones = [zone_out(b, df, times, levels, unit2, tf, trend, dec) for b in show_blocks[tf]
                      if b["t"] >= day_start and (b["adj"] or not ADJACENT) and (b["fvg"] or not b["fvg_known"] or tf == "H1")]
+        # gültige Zonen der HIST_TAGE Tage davor, mit Kennzeichen hist: App-Fußzeile, Chart und Zonenregeln nutzen sie, die Testtrades nicht
+        day_zones += [dict(zone_out(b, df, times, levels, unit2, tf, trend, dec), hist=True)
+                      for b in hist_blocks(show_blocks[tf], day_start, tf)]
         # nur Anzeige: M5-Orderblock mit Kerzen zwischen Block und Impuls (sonst nicht im Chart, weil ADJACENT gilt)
         anzeige = []
         if tf == "M5":
