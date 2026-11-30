@@ -267,6 +267,7 @@ def find_blocks(df, loose=False, strong=None, neutral_k=False, swing=None):
         inv_t = None   # Zeit der Kerze, die die Zone ungültig gemacht hat (Ende der Zone im Chart)
         visits = []    # jeder neue Kontakt mit der Zone (nach Verlassen): Zeit und ob der Schluss in der Zone lag
         prev_touch = False
+        verlassen = False   # erst eine Kerze ohne Kontakt verlaesst die Zone; davor zaehlt kein Antest
         # Toleranz: ungültig erst bei zwei Schlüssen hintereinander über dem Rand
         # oder einem Schluss, der mehr als eine halbe Zonenhöhe darüber liegt.
         consec = 0
@@ -289,7 +290,9 @@ def find_blocks(df, loose=False, strong=None, neutral_k=False, swing=None):
                     break
             else:
                 consec = 0
-            if touch:
+            if not touch:
+                verlassen = True
+            if touch and (verlassen or adj):   # benachbarte Blöcke wie bisher; nicht benachbarte (gestrichelt) erst nach dem Verlassen
                 status = "angetestet"
                 if touch_j is None:
                     touch_j = j
@@ -786,6 +789,7 @@ def impuls_blocks(df, regulaer):
             continue
         # Status wie bei den Zonen: angetestet, oder ungueltig (zwei Schluesse hintereinander auf der falschen Seite oder tief darueber)
         status, consec, zh = "frisch", 0, hi - lo
+        verlassen = False   # Impuls-Zonen sind nicht benachbart: Antest erst nach dem Verlassen der Zone
         for j in range(i + 1, len(df)):
             cj = df.iloc[j]
             if kind == "long":
@@ -799,7 +803,9 @@ def impuls_blocks(df, regulaer):
                     break
             else:
                 consec = 0
-            if touch:
+            if not touch:
+                verlassen = True
+            if touch and verlassen:
                 status = "angetestet"
         out.append({"kind": kind, "lo": lo, "hi": hi, "t": int(df.iloc[blk].time.timestamp()),
                     "status": status, "i": i, "k": blk})
