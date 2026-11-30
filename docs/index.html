@@ -317,9 +317,13 @@ function info(){
   $("trl").innerHTML=trendLine(m);
   const last=lastPrice(m);
   const r=[];
+  const gesehen=new Set();
   ["H1","M5"].forEach(f=>{
-    m.frames[f].blocks.forEach(b=>{
-      if(b.nur_anzeige)return;   // nur zur Anzeige im Chart, kein Einstieg
+    // wie im Chart: Blöcke und Tagesblöcke, jeder nur einmal; ungültige und zu oft berührte Zonen zählen nicht
+    [...m.frames[f].blocks,...(m.frames[f].day||[])].forEach(b=>{
+      if(b.nur_anzeige||b.status==="ungueltig"||zuviel(b))return;   // nur zur Anzeige im Chart, kein Einstieg
+      const k=f+b.kind+b.t+b.lo+b.hi;
+      if(gesehen.has(k))return;gesehen.add(k);
       if(last>=b.lo&&last<=b.hi)
         r.push(f+" "+(b.kind==="long"?"Long":"Short")+" "+fx(b.lo,m)+" – "+fx(b.hi,m)+(b.fvg==="offen"?" (FVG ?)":""));
     });
@@ -448,6 +452,8 @@ function winRange(all){
   return [s0,Math.min(all.length,s0+n)];
 }
 // Zonen, die im gezeigten Bild schon existierten und den sichtbaren Preisbereich berühren; nahe am letzten Kurs zuerst
+// Zone, die schon dreimal mit Schluss in ihr lag (Besuche aus dem Bot): dann nur noch Handelsspanne, nicht mehr im Chart
+function zuviel(b){return (b.visits||[]).filter(v=>v.in).length>=3;}
 function pickZones(list,cs,lo,hi,limit){
   const last=cs[cs.length-1].t,pNow=cs[cs.length-1].c;
   const dist=b=>b.hi<pNow?pNow-b.hi:b.lo>pNow?b.lo-pNow:0;
@@ -519,7 +525,7 @@ function draw(){
 
   if($("hz").checked&&frame==="M5"){
     const h1=m.frames.H1;
-    pickZones(h1.blocks.concat(h1.day||[]).filter(b=>b.status!=="ungueltig"),cs,lo,hi,0).forEach(b=>{
+    pickZones(h1.blocks.concat(h1.day||[]).filter(b=>b.status!=="ungueltig"&&!zuviel(b)),cs,lo,hi,0).forEach(b=>{
       zoneBox(b,cs,cw,W,padR,y,cl,"H1",true);
     });
   }
@@ -530,7 +536,7 @@ function draw(){
   const rgs=cs.map(c=>c.h-c.l).sort((a,b)=>a-b);
   const maxZoneH=3*(rgs[Math.floor(rgs.length/2)]||0);
   // hoechstens 3 Zonen im Chart, die dem Kurs am naechsten liegen; der Rest bleibt in der Liste
-  const solid=dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH),cs,lo,hi,0)).slice(0,3);
+  const solid=dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH&&!zuviel(b)),cs,lo,hi,0)).slice(0,3);
   solid.forEach(b=>{
     zoneBox(b,cs,cw,W,padR,y,cl,null,false);
   });
@@ -542,7 +548,9 @@ function draw(){
     // Keine Box in einer anderen: Eine gestrichelte Zone wird nicht gezeichnet, wenn sie in einer gezeichneten
     // Zone liegt, eine gezeichnete Zone in ihr liegt oder sie in einer groesseren gestrichelten Zone steckt.
     const innen=(z,o)=>o.lo<=z.lo&&z.hi<=o.hi;
-    const verdeckt=(z,i)=>solid.some(o=>innen(z,o)||innen(o,z))
+    // gestrichelt wird ausgeblendet, wenn mehr als die Haelfte ihrer Hoehe in einer festen Zone liegt
+    const uebec=(z,o)=>Math.min(z.hi,o.hi)-Math.max(z.lo,o.lo)>0.5*(z.hi-z.lo);
+    const verdeckt=(z,i)=>solid.some(o=>innen(z,o)||innen(o,z)||uebec(z,o))
       ||anz.some((o,j)=>j!==i&&innen(z,o)&&(o.hi-o.lo>z.hi-z.lo||(o.hi-o.lo===z.hi-z.lo&&j<i)));
     anz.filter((z,i)=>!verdeckt(z,i)).forEach(b=>{
       if(b.art==="impuls"){if(impulse>=3)return;impulse++;}
