@@ -213,6 +213,9 @@ function paperTrade(b,cs,f){
     return {s:redTouch?"warte":"kein"};
   }
   const ec=cs[ej];
+  // Einstieg nur, wenn die Bestaetigung hoechstens eine Zonenhoehe ueber der Oberkante (Long) bzw. unter der Unterkante (Short) schliesst
+  const zh=b.hi-b.lo;
+  if(L?(ec.c>b.hi+zh):(ec.c<b.lo-zh))return {s:"zuweit"};
   const e=ec.c;
   const stop=L?b.lo:b.hi;
   const risk=Math.abs(e-stop);
@@ -681,7 +684,8 @@ function list(){
     frisch:"Noch nicht angetestet",
     ungueltig:"Zone durchbrochen",
     kein:"Antest nicht mit Gegenkerze",
-    fenster:"Außerhalb des Fensters"
+    fenster:"Außerhalb des Fensters",
+    zuweit:"Bestätigung zu weit weg (mehr als eine Zonenhöhe von der Zone)"
   };
   $("list").innerHTML=rows.map(({b,t})=>{
     const L=b.kind==="long";
