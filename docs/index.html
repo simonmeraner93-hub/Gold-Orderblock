@@ -598,7 +598,7 @@ function draw(){
 
   const inR=p=>p>=lo&&p<=hi;
   // nur die 2 neuesten Testtrades mit Einstieg im sichtbaren Bild, sonst wird es unübersichtlich
-  tradesFor(m,frame,fr.day||fr.blocks).filter(x=>num(x.t.ejT)&&x.t.ejT>=cs[0].t&&x.t.ejT<=cs[cs.length-1].t).sort((p,q)=>q.t.ejT-p.t.ejT).slice(0,12).forEach(({b,t})=>{
+  tradesFor(m,frame,(fr.day||fr.blocks).filter(b=>!b.hist)).filter(x=>num(x.t.ejT)&&x.t.ejT>=cs[0].t&&x.t.ejT<=cs[cs.length-1].t).sort((p,q)=>q.t.ejT-p.t.ejT).slice(0,12).forEach(({b,t})=>{
     if(!(t.s==="ziel"||t.s==="stop"||t.s==="offen"))return;
     if(t.ejT<cs[0].t)return; // Einstieg liegt vor dem sichtbaren Ausschnitt: nicht einzeichnen (steht weiter in der Liste)
     const vi=cs.findIndex(c=>c.t>=t.ejT);
