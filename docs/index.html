@@ -527,14 +527,21 @@ function draw(){
   const rgs=cs.map(c=>c.h-c.l).sort((a,b)=>a-b);
   const maxZoneH=3*(rgs[Math.floor(rgs.length/2)]||0);
   // hoechstens 3 Zonen im Chart, die dem Kurs am naechsten liegen; der Rest bleibt in der Liste
-  dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH),cs,lo,hi,0)).slice(0,3).forEach(b=>{
+  const solid=dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH),cs,lo,hi,0)).slice(0,3);
+  solid.forEach(b=>{
     zoneBox(b,cs,cw,W,padR,y,cl,null,false);
   });
   // nur Anzeige (wie TraderJe): M5-Orderblock mit Kerzen zwischen Block und Impuls. Kein Einstieg, keine Meldung, keine Statistik. Klick zeigt nur die Info.
   if($("nah").checked&&frame==="M5"){
     // Impuls-Zonen (ohne Strukturbruch): hoechstens 3 im Chart, die dem Kurs am naechsten liegen
     let impulse=0;
-    pickZones((fr.anzeige||[]).filter(b=>(b.hi-b.lo)<=maxZoneH),cs,lo,hi,0).forEach(b=>{
+    const anz=pickZones((fr.anzeige||[]).filter(b=>(b.hi-b.lo)<=maxZoneH),cs,lo,hi,0);
+    // Keine Box in einer anderen: Eine gestrichelte Zone wird nicht gezeichnet, wenn sie in einer gezeichneten
+    // Zone liegt, eine gezeichnete Zone in ihr liegt oder sie in einer groesseren gestrichelten Zone steckt.
+    const innen=(z,o)=>o.lo<=z.lo&&z.hi<=o.hi;
+    const verdeckt=(z,i)=>solid.some(o=>innen(z,o)||innen(o,z))
+      ||anz.some((o,j)=>j!==i&&innen(z,o)&&(o.hi-o.lo>z.hi-z.lo||(o.hi-o.lo===z.hi-z.lo&&j<i)));
+    anz.filter((z,i)=>!verdeckt(z,i)).forEach(b=>{
       if(b.art==="impuls"){if(impulse>=3)return;impulse++;}
       zoneBox(b,cs,cw,W,padR,y,cl,null,true,b.art==="impuls"?"Impuls, nur Anzeige":"nur Anzeige");
     });
