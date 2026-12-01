@@ -89,6 +89,11 @@ h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
 .att{display:inline-block;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;margin-left:4px}
 .att.e{background:rgba(52,211,153,.18);color:#34d399}
 .att.w{background:rgba(251,191,36,.16);color:#fbbf24}
+.zsec{font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;margin:14px 2px 0}
+details.card>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mut);list-style:none}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary::before{content:"▸ "}
+details.card[open]>summary::before{content:"▾ "}
 </style>
 </head>
 <body>
@@ -128,15 +133,16 @@ h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
     <div class="info" id="in"></div>
     <div class="keys" id="key"></div>
     <div class="note">Testtrade 1:1 ohne Spread, Stop an der Zonenkante. Der Einstieg erscheint erst nach der Bestätigungskerze.</div>
+    <label class="tog"><input type="checkbox" id="lt" checked> Liquidity Target (nächstes Level in Trendrichtung)</label>
+    <label class="tog"><input type="checkbox" id="ema13" checked> EMA 13 (violett) im Chart</label>
     <label class="tog"><input type="checkbox" id="lv"> Tageshoch und Tagestief</label>
     <label class="tog"><input type="checkbox" id="hz"> H1-Zonen im M5-Chart</label>
-    <label class="tog"><input type="checkbox" id="nah" checked> OB mit Zwischenkerzen (nur Anzeige)</label>
-    <label class="tog"><input type="checkbox" id="ema13" checked> EMA 13 (violett) im Chart</label>  </div>
+    <label class="tog"><input type="checkbox" id="nah"> Gestrichelte Nur-Anzeige-Zonen</label>
+  </div>
 
   <div class="card" id="zdet" hidden></div>
 
-  <div class="sec">Testtrades 1:1</div>
-  <div class="card"><div class="sum" id="sum"></div></div>
+  <details class="card" id="tt"><summary>Testtrades 1:1 (Statistik)</summary><div class="sum" id="sum"></div></details>
 
   <div class="sec" id="zt">Zonen</div>
   <div id="list"></div>
@@ -174,6 +180,34 @@ function M(){const v=VALID();return v.find(m=>m.key===cur)||v[0]||null;}
 function fx(v,m){return v.toFixed(m.dec>2?m.dec:(m.price>1000?1:2));}
 function tm(t){return new Date(t*1000).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});}
 function lastPrice(m){const cs=m.frames.M5.candles;return cs[cs.length-1].c;}
+// Liquidity Target (ueblich): fuer Long das naechste Hoch UEBER dem Kurs, fuer Short das naechste Tief DARUNTER.
+// Kandidaten: Vortageshoch/-tief, Tageshoch/-tief, Session-Hoch/-tief und Swing-Hochs/-Tiefs der H1-Kerzen
+// (ein Swing-Hoch ist hoeher als die 2 Kerzen davor und die 2 danach). Nur Anzeige, keine Meldung, kein Einstieg.
+// Ohne Trend (neutral) gibt es kein Ziel.
+const LIQ_K=["pd","day","sess"];
+function swingLevels(m){
+  const out=[];
+  const h1=(m.frames&&m.frames.H1&&m.frames.H1.candles)||[];
+  for(let j=2;j<h1.length-2;j++){
+    const c=h1[j];
+    const nb=[h1[j-2],h1[j-1],h1[j+1],h1[j+2]];
+    if(nb.every(x=>c.h>x.h))out.push({p:c.h,n:"Swing-Hoch H1",up:true});
+    if(nb.every(x=>c.l<x.l))out.push({p:c.l,n:"Swing-Tief H1",up:false});
+  }
+  return out;
+}
+function liqTarget(m){
+  if(!m||(m.trend!=="long"&&m.trend!=="short"))return null;
+  const p=lastPrice(m), L=m.trend==="long";
+  const cand=[];
+  (m.levels||[]).forEach(l=>{
+    if(LIQ_K.includes(l.k)&&num(l.p))cand.push({p:l.p,n:l.n,up:/hoch|pdh/i.test(l.n)});
+  });
+  swingLevels(m).forEach(s=>cand.push(s));
+  const ok=cand.filter(c=>L?(c.up&&c.p>p):(!c.up&&c.p<p));
+  if(!ok.length)return null;
+  return ok.reduce((a,b)=>Math.abs(b.p-p)<Math.abs(a.p-p)?b:a);
+}
 function num(v){return typeof v==="number"&&isFinite(v);}
 
 // Testtrade 1:1 nach derselben Regel wie der Backtest:
@@ -334,6 +368,8 @@ function info(){
   if(k.res&&num(k.res.p))h+='<span class="r">Widerstand '+fx(k.res.p,m)+'</span>';
   if(k.res&&k.sup&&num(k.res.p)&&num(k.sup.p))h+=" · ";
   if(k.sup&&num(k.sup.p))h+='<span class="s">Support '+fx(k.sup.p,m)+'</span>';
+  const T=liqTarget(m);
+  if(T)h+=(h?" · ":"")+'<span style="color:#f59e0b">Liquidity Target '+fx(T.p,m)+' ('+T.n+')</span>';
   $("key").innerHTML=h;
 }
 
@@ -536,7 +572,8 @@ function draw(){
   const rgs=cs.map(c=>c.h-c.l).sort((a,b)=>a-b);
   const maxZoneH=3*(rgs[Math.floor(rgs.length/2)]||0);
   // hoechstens 3 Zonen im Chart, die dem Kurs am naechsten liegen; der Rest bleibt in der Liste
-  const solid=dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH&&!zuviel(b)),cs,lo,hi,0)).slice(0,3);
+  // ungueltige Zonen erscheinen nur in der Liste unter "Abgeschlossen", nicht im Chart
+  const solid=dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH&&!zuviel(b)&&b.status!=="ungueltig"),cs,lo,hi,0)).slice(0,3);
   solid.forEach(b=>{
     zoneBox(b,cs,cw,W,padR,y,cl,null,false);
   });
@@ -596,9 +633,28 @@ function draw(){
     });
   }
 
+  // Liquidity Target: gestrichelte orange Linie mit Name und Preis (siehe liqTarget)
+  if($("lt").checked){
+    const T=liqTarget(m);
+    if(T&&T.p>=lo&&T.p<=hi){
+      const yy=y(T.p);
+      ctx.strokeStyle="rgba(245,158,11,.9)";
+      ctx.lineWidth=1.2;
+      ctx.setLineDash([5,3]);
+      ctx.beginPath();ctx.moveTo(0,yy);ctx.lineTo(W-padR,yy);ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineWidth=1;
+      ctx.font="600 10px system-ui,sans-serif";
+      ctx.fillStyle="#f59e0b";
+      ctx.textAlign="right";
+      ctx.fillText("Liquidity Target · "+T.n+" "+fx(T.p,m),W-padR-4,yy-4);
+      ctx.textAlign="left";
+    }
+  }
+
   const inR=p=>p>=lo&&p<=hi;
   // nur die 2 neuesten Testtrades mit Einstieg im sichtbaren Bild, sonst wird es unübersichtlich
-  tradesFor(m,frame,(fr.day||fr.blocks).filter(b=>!b.hist)).filter(x=>num(x.t.ejT)&&x.t.ejT>=cs[0].t&&x.t.ejT<=cs[cs.length-1].t).sort((p,q)=>q.t.ejT-p.t.ejT).slice(0,12).forEach(({b,t})=>{
+  tradesFor(m,frame,(fr.day||fr.blocks).filter(b=>!b.hist)).filter(x=>num(x.t.ejT)&&x.t.ejT>=cs[0].t&&x.t.ejT<=cs[cs.length-1].t).sort((p,q)=>q.t.ejT-p.t.ejT).slice(0,2).forEach(({b,t})=>{
     if(!(t.s==="ziel"||t.s==="stop"||t.s==="offen"))return;
     if(t.ejT<cs[0].t)return; // Einstieg liegt vor dem sichtbaren Ausschnitt: nicht einzeichnen (steht weiter in der Liste)
     const vi=cs.findIndex(c=>c.t>=t.ejT);
@@ -695,7 +751,9 @@ function list(){
     fenster:"Außerhalb des Fensters",
     zuweit:"Bestätigung zu weit weg (mehr als eine Zonenhöhe von der Zone)"
   };
-  $("list").innerHTML=rows.map(({b,t})=>{
+  // Aktiv: noch nicht durchbrochen und nicht schon abgeschlossen (Ziel/Stop). Der Rest steht eingeklappt darunter.
+  const zu=x=>x.b.status==="ungueltig"||zuviel(x.b)||x.t.s==="ziel"||x.t.s==="stop";
+  const card=({b,t})=>{
     const L=b.kind==="long";
     let pt;
     if(t.s==="ziel"||t.s==="stop"||t.s==="offen"){
@@ -704,10 +762,15 @@ function list(){
     }else{
       pt='<div class="pt none">'+(txt[t.s]||"")+'</div>';
     }
-    return '<div class="zi '+b.kind+(b.with?'':' ag')+'" data-zk="'+b.kind+'-'+b.t+'"><div class="h"><span><b>'+(L?'▲ Long':'▼ Short')+'</b> <span class="r">'+fx(b.lo,m)+' – '+fx(b.hi,m)+'</span></span><span class="st '+(b.status==="angetestet"?"an":"")+'">'+(ST[b.status]||"")+'</span></div>'+
+    const zst=b.status==="ungueltig"?"ungültig":b.n_visits?b.n_visits+"× berührt":"unberührt";
+    return '<div class="zi '+b.kind+(b.with?'':' ag')+'" data-zk="'+b.kind+'-'+b.t+'"><div class="h"><span><b>'+(L?'▲ Long':'▼ Short')+'</b> <span class="r">'+fx(b.lo,m)+' – '+fx(b.hi,m)+'</span></span><span class="st '+(b.n_visits?"an":"")+'">'+zst+'</span></div>'+
       '<div class="meta">'+tm(b.t)+'</div>'+
       '<div class="chips"><span>'+(b.fvg==="ja"?"FVG ✓":"FVG ?")+'</span><span>'+(b.with?"mit dem Trend":"gegen den Trend")+'</span></div>'+checklist(b,m)+pt+'</div>';
-  }).join("")||'<p class="mut">Keine Zonen in diesem Fenster</p>';
+  };
+  const aktiv=rows.filter(x=>!zu(x)), erledigt=rows.filter(zu);
+  $("list").innerHTML='<div class="zsec">Aktiv · '+aktiv.length+'</div>'+
+    (aktiv.map(card).join("")||'<p class="mut">Keine aktiven Zonen in diesem Fenster</p>')+
+    (erledigt.length?'<details class="card"><summary>Abgeschlossen (Ziel, Stop, zu oft berührt) · '+erledigt.length+'</summary>'+erledigt.map(card).join("")+'</details>':"");
 }
 
 // Zonen-Detail: Verlauf (Entstehung, Berührungen, Bestätigung, Ungültig), Status und Checkliste
@@ -880,7 +943,11 @@ $("ov").addEventListener("click",e=>{
   saveUI();
   render();
 });
-["lv","hz","nah","ema13"].forEach(id=>$(id).addEventListener("change",render));
+// Schalter im Chart merken: bleiben beim naechsten Oeffnen (nur in diesem Browser)
+const TOGS=["lt","lv","hz","nah","ema13"];
+function saveTog(){try{const o={};TOGS.forEach(id=>o[id]=$(id).checked);localStorage.setItem("tog",JSON.stringify(o));}catch(e){}}
+try{const t=JSON.parse(localStorage.getItem("tog")||"null");if(t)TOGS.forEach(id=>{if(typeof t[id]==="boolean")$(id).checked=t[id];});}catch(e){}
+TOGS.forEach(id=>$(id).addEventListener("change",()=>{saveTog();render();}));
 window.addEventListener("resize",draw);
 load();
 setInterval(load,60000);
