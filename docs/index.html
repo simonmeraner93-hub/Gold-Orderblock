@@ -133,7 +133,7 @@ details.card[open]>summary::before{content:"▾ "}
     <div class="info" id="in"></div>
     <div class="keys" id="key"></div>
     <div class="note">Testtrade 1:1 ohne Spread, Stop an der Zonenkante. Der Einstieg erscheint erst nach der Bestätigungskerze.</div>
-    <label class="tog"><input type="checkbox" id="lt" checked> Liquidity Target (nächstes Level in Trendrichtung)</label>
+    <label class="tog"><input type="checkbox" id="lt" checked> Liquidity der gewählten Zone</label>
     <label class="tog"><input type="checkbox" id="ema13" checked> EMA 13 (violett) im Chart</label>
     <label class="tog"><input type="checkbox" id="lv"> Tageshoch und Tagestief</label>
     <label class="tog"><input type="checkbox" id="hz"> H1-Zonen im M5-Chart</label>
@@ -180,33 +180,40 @@ function M(){const v=VALID();return v.find(m=>m.key===cur)||v[0]||null;}
 function fx(v,m){return v.toFixed(m.dec>2?m.dec:(m.price>1000?1:2));}
 function tm(t){return new Date(t*1000).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});}
 function lastPrice(m){const cs=m.frames.M5.candles;return cs[cs.length-1].c;}
-// Liquidity Target (ueblich): fuer Long das naechste Hoch UEBER dem Kurs, fuer Short das naechste Tief DARUNTER.
-// Kandidaten: Vortageshoch/-tief, Tageshoch/-tief, Session-Hoch/-tief und Swing-Hochs/-Tiefs der H1-Kerzen
-// (ein Swing-Hoch ist hoeher als die 2 Kerzen davor und die 2 danach). Nur Anzeige, keine Meldung, kein Einstieg.
-// Ohne Trend (neutral) gibt es kein Ziel.
-const LIQ_K=["pd","day","sess"];
-function swingLevels(m){
-  const out=[];
-  const h1=(m.frames&&m.frames.H1&&m.frames.H1.candles)||[];
-  for(let j=2;j<h1.length-2;j++){
-    const c=h1[j];
-    const nb=[h1[j-2],h1[j-1],h1[j+1],h1[j+2]];
-    if(nb.every(x=>c.h>x.h))out.push({p:c.h,n:"Swing-Hoch H1",up:true});
-    if(nb.every(x=>c.l<x.l))out.push({p:c.l,n:"Swing-Tief H1",up:false});
-  }
-  return out;
+// Liquidity zum gewaehlten Orderblock (wie im TraderJe-Bild): das Tief der Kerze direkt vor dem OB (Long)
+// bzw. das Hoch (Short). Die Linie beginnt an der OB-Kerze. Nur Anzeige, keine Meldung, kein Einstieg.
+function obLiquidity(m,tf,b){
+  const cs=(m&&m.frames&&m.frames[tf]&&m.frames[tf].candles)||[];
+  const k=cs.findIndex(c=>c.t===b.t);
+  if(k<1)return null;
+  const c=cs[k-1];
+  return {p:b.kind==="long"?c.l:c.h};
 }
-function liqTarget(m){
-  if(!m||(m.trend!=="long"&&m.trend!=="short"))return null;
-  const p=lastPrice(m), L=m.trend==="long";
-  const cand=[];
-  (m.levels||[]).forEach(l=>{
-    if(LIQ_K.includes(l.k)&&num(l.p))cand.push({p:l.p,n:l.n,up:/hoch|pdh/i.test(l.n)});
-  });
-  swingLevels(m).forEach(s=>cand.push(s));
-  const ok=cand.filter(c=>L?(c.up&&c.p>p):(!c.up&&c.p<p));
-  if(!ok.length)return null;
-  return ok.reduce((a,b)=>Math.abs(b.p-p)<Math.abs(a.p-p)?b:a);
+// Abgeholt: ab der OB-Kerze hat der Kurs das Level erreicht (Long: ein Tief bis auf das Level, Short: ein Hoch).
+// Gibt die Zeit der ersten Kerze zurueck, die es geholt hat, sonst null. Nur Anzeige.
+function liqTaken(m,tf,b,LQ){
+  if(!LQ)return null;
+  const cs=(m.frames[tf]&&m.frames[tf].candles)||[];
+  const k=cs.findIndex(c=>c.t===b.t);
+  if(k<0)return null;
+  for(let j=k;j<cs.length;j++){
+    const c=cs[j];
+    if(b.kind==="long"?c.l<=LQ.p:c.h>=LQ.p)return c.t;
+  }
+  return null;
+}
+function liqText(m,tf,b){
+  const LQ=obLiquidity(m,tf,b);
+  if(!LQ)return "Liquidity: –";
+  const t=liqTaken(m,tf,b,LQ);
+  return "Liquidity "+fx(LQ.p,m)+(t?" · abgeholt um "+tm(t):" · noch nicht abgeholt");
+}
+// Die gewaehlte Zone (Klick im Chart oder Liste), sonst null
+function selZone(m){
+  if(!SEL||!m||!m.frames[SEL.tf])return null;
+  const fr=m.frames[SEL.tf];
+  const b=fr.blocks.concat(fr.day||[],fr.anzeige||[]).find(x=>x.kind+"-"+x.t===SEL.k)||null;
+  return b?{b:b,tf:SEL.tf}:null;
 }
 function num(v){return typeof v==="number"&&isFinite(v);}
 
@@ -368,8 +375,9 @@ function info(){
   if(k.res&&num(k.res.p))h+='<span class="r">Widerstand '+fx(k.res.p,m)+'</span>';
   if(k.res&&k.sup&&num(k.res.p)&&num(k.sup.p))h+=" · ";
   if(k.sup&&num(k.sup.p))h+='<span class="s">Support '+fx(k.sup.p,m)+'</span>';
-  const T=liqTarget(m);
-  if(T)h+=(h?" · ":"")+'<span style="color:#f59e0b">Liquidity Target '+fx(T.p,m)+' ('+T.n+')</span>';
+  const sz=selZone(m);
+  const LQ=sz?obLiquidity(m,sz.tf,sz.b):null;
+  if(LQ)h+=(h?" · ":"")+'<span style="color:#f59e0b">'+liqText(m,sz.tf,sz.b)+'</span>';
   $("key").innerHTML=h;
 }
 
@@ -633,21 +641,24 @@ function draw(){
     });
   }
 
-  // Liquidity Target: gestrichelte orange Linie mit Name und Preis (siehe liqTarget)
+  // Liquidity der gewaehlten Zone (siehe obLiquidity): gestrichelte orange Linie ab der OB-Kerze
   if($("lt").checked){
-    const T=liqTarget(m);
-    if(T&&T.p>=lo&&T.p<=hi){
-      const yy=y(T.p);
+    const sz=selZone(m);
+    const LQ=sz&&sz.tf===frame?obLiquidity(m,frame,sz.b):null;
+    if(LQ&&LQ.p>=lo&&LQ.p<=hi){
+      const yy=y(LQ.p);
+      const si=cs.findIndex(c=>c.t>=sz.b.t);
+      const x0=si<0?0:si*cw;
       ctx.strokeStyle="rgba(245,158,11,.9)";
       ctx.lineWidth=1.2;
       ctx.setLineDash([5,3]);
-      ctx.beginPath();ctx.moveTo(0,yy);ctx.lineTo(W-padR,yy);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(x0,yy);ctx.lineTo(W-padR,yy);ctx.stroke();
       ctx.setLineDash([]);
       ctx.lineWidth=1;
       ctx.font="600 10px system-ui,sans-serif";
       ctx.fillStyle="#f59e0b";
       ctx.textAlign="right";
-      ctx.fillText("Liquidity Target · "+T.n+" "+fx(T.p,m),W-padR-4,yy-4);
+      ctx.fillText("Liquidity "+fx(LQ.p,m)+(liqTaken(m,frame,sz.b,LQ)?" · abgeholt":" · offen"),W-padR-4,yy-4);
       ctx.textAlign="left";
     }
   }
@@ -798,6 +809,7 @@ function zoneDetail(){
     d.hidden=false;
     d.innerHTML='<div class="zdh"><b>'+(L?"▲ Long":"▼ Short")+'-Orderblock · '+SEL.tf+(b.art==="impuls"?' · Impuls ohne Strukturbruch':'')+' · nur Anzeige</b><button class="btn z" id="zdx">×</button></div>'+
       '<div class="zdr">'+fx(b.lo,m)+' – '+fx(b.hi,m)+' · '+(ST[b.status]||"")+'</div>'+
+      '<div class="zdr" style="color:#f59e0b">'+liqText(m,SEL.tf,b)+'</div>'+
       '<div class="sec2">Verlauf</div><div class="tl"><div><span class="tt">'+tm(b.t)+'</span>Zone entstanden</div></div>'+
       '<p class="note">Nur Anzeige: Diese Zone löst keine Meldung aus, zählt nicht als Einstieg und geht nicht in die Statistik ein.</p>';
     $("zdx").addEventListener("click",()=>{SEL=null;zoneDetail();});
@@ -815,6 +827,7 @@ function zoneDetail(){
   d.hidden=false;
   d.innerHTML='<div class="zdh"><b>'+(L?"▲ Long":"▼ Short")+'-Orderblock · '+SEL.tf+'</b><button class="btn z" id="zdx">×</button></div>'+
     '<div class="zdr">'+fx(b.lo,m)+' – '+fx(b.hi,m)+' · '+st+'</div>'+
+    '<div class="zdr" style="color:#f59e0b">'+liqText(m,SEL.tf,b)+'</div>'+
     '<div class="sec2">Verlauf</div><div class="tl">'+ev.map(e=>'<div><span class="tt">'+tm(e.t)+'</span>'+e.s+'</div>').join("")+'</div>'+
     '<div class="chips"><span>'+(b.fvg==="ja"?"FVG ✓":"FVG ?")+'</span><span>'+(b.with?"mit dem Trend":"gegen den Trend")+'</span><span>'+(b.sweep?"Sweep ✓ "+b.sweep:"kein Sweep")+'</span></div>'+
     checklist(b,m);
@@ -940,6 +953,7 @@ $("ov").addEventListener("click",e=>{
   const o=e.target.closest(".mc");
   if(!o)return;
   cur=o.dataset.k;
+  SEL=null;   // gewaehlte Zone gehoert zum vorherigen Markt
   saveUI();
   render();
 });
