@@ -20,7 +20,7 @@ BASE = "https://demo-api-capital.backend-capital.com/api/v1"
 REF_PRICE = 4160.0
 GAP_BASE = {"M5": 1.0, "H1": 4.0}
 STRONG = 1.5
-FVG_MIN = 0.25    # Fair Value Gap muss mindestens so gross sein wie dieser Anteil der durchschnittlichen Kerzenkoerper
+FVG_MIN = 0.0     # Fair Value Gap: Mindestgroesse entfaellt, eine FVG muss nur vorhanden sein (Lücke > 0). Probe, zurueckstellbar
 GROUP_MAX = 2     # so viele kleine Fortsetzungskerzen duerfen zwischen Block und Impuls liegen
 ADJACENT = True   # Orderblock muss die Kerze direkt vor dem Impuls sein (dann hängt das FVG am Block)
 CONF_WAIT = {"M5": 12, "H1": 6, "M15": 12}   # M15 nur Anzeige. Kerzen nach dem ersten Antest, in denen die Bestaetigung kommen darf (nie auf der Antest-Kerze selbst)
@@ -255,7 +255,7 @@ def find_blocks(df, loose=False, strong=None, neutral_k=False, swing=None):
                     strong_mid = True
             if strong_mid:
                 # starke Zwischenkerze: nur im Loose-Modus (M5), dann nur mit FVG zwischen Kerze i-1 und i+1
-                same = same and loose and _fvg_size(df, i, kind) >= FVG_MIN * avg_g
+                same = same and loose and _fvg_size(df, i, kind) > 0
                 grp_loose = bool(same)
             if same:
                 adj = True
@@ -947,7 +947,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                     continue
                 if ADJACENT and not b["adj"]:
                     continue
-                if b["fvg_known"] and not b["fvg"]:
+                if not (b["fvg_known"] and b["fvg"]):   # Meldung nur, wenn die FVG feststeht und vorhanden ist
                     continue
                 close_t = df.iloc[b["i"]].time + timedelta(minutes=mins)
                 if close_t < cutoff:
@@ -973,7 +973,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
         for b in blocks["M5"]:
             if b["adj"] or b["status"] == "ungueltig":
                 continue
-            if b["fvg_known"] and not b["fvg"]:
+            if not (b["fvg_known"] and b["fvg"]):
                 continue
             df_m5, _, mins_m5 = dfs["M5"]
             close_t = df_m5.iloc[b["i"]].time + timedelta(minutes=mins_m5)
@@ -1002,7 +1002,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                     continue
                 if ADJACENT and not b["adj"]:
                     continue
-                if b["fvg_known"] and not b["fvg"]:
+                if not (b["fvg_known"] and b["fvg"]):
                     continue
                 if b["touch_t"] + mins * 60 < cutoff.timestamp():
                     continue
@@ -1028,7 +1028,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                     continue
                 if ADJACENT and not b["adj"]:
                     continue
-                if b["fvg_known"] and not b["fvg"]:
+                if not (b["fvg_known"] and b["fvg"]):
                     continue
                 if not in_trend(b["kind"], trend):
                     continue   # Einstieg nur in Trendrichtung
@@ -1062,7 +1062,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                     continue
                 if ADJACENT and not b["adj"]:
                     continue
-                if b["fvg_known"] and not b["fvg"]:
+                if not (b["fvg_known"] and b["fvg"]):
                     continue
                 if not in_trend(b["kind"], trend):
                     continue   # Frueh-Einstieg nur in Trendrichtung
