@@ -300,12 +300,25 @@ function applyLink(){
   }catch(e){return false;}
 }
 
+// M5-Orderblöcke, die älter als 15 Stunden sind, zeigt die App nicht mehr (Chart, Liste, Infozeile).
+// Nur Anzeige: der Bot schreibt sie weiter in die Daten, die App blendet sie aus.
+const M5_MAX_H=15;
+function pruneM5(d){
+  const cut=Date.now()/1000-M5_MAX_H*3600;
+  (d.markets||[]).forEach(m=>{
+    const fr=m.frames&&m.frames.M5;
+    if(!fr)return;
+    ["blocks","day","anzeige"].forEach(k=>{if(Array.isArray(fr[k]))fr[k]=fr[k].filter(b=>b.t>=cut);});
+  });
+}
+
 async function load(){
   try{
     let r;
     try{r=await fetch(RAW+"?"+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("raw "+r.status);}
     catch(_){r=await fetch("data.json?"+Date.now(),{cache:"no-store"});}
     DATA=await r.json();
+    pruneM5(DATA);
     const first=!deepDone; deepDone=true;
     const deep=first&&applyLink();
     if(deep)saveUI();
