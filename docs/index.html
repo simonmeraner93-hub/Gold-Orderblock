@@ -280,7 +280,8 @@ function paperTrade(b,cs,f){
 
 function tradesFor(m,f,list){
   const cs=m.frames[f].candles;
-  return (list||m.frames[f].blocks).map(b=>({b:b,t:paperTrade(b,cs,f)}));
+  // Testtrades nur in Trendrichtung (wie beim Alarm). Gegen-Trend-Zonen bleiben sichtbar, bekommen aber keinen Testtrade.
+  return (list||m.frames[f].blocks).map(b=>({b:b,t:(m.trend!=="neutral"&&!b.with)?{s:"gegen"}:paperTrade(b,cs,f)}));
 }
 
 // Daten direkt aus dem Repo holen (ohne GitHub-Pages-Verzögerung), sonst die lokale Kopie
@@ -773,7 +774,8 @@ function list(){
     ungueltig:"Zone durchbrochen",
     kein:"Antest nicht mit Gegenkerze",
     fenster:"Außerhalb des Fensters",
-    zuweit:"Bestätigung zu weit weg (mehr als eine Zonenhöhe von der Zone)"
+    zuweit:"Bestätigung zu weit weg (mehr als eine Zonenhöhe von der Zone)",
+    gegen:"Gegen den H1-Trend: kein Testtrade"
   };
   // Aktiv: noch nicht durchbrochen und nicht schon abgeschlossen (Ziel/Stop). Der Rest steht eingeklappt darunter.
   const zu=x=>x.b.status==="ungueltig"||zuviel(x.b)||x.t.s==="ziel"||x.t.s==="stop";
