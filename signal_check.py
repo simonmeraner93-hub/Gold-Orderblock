@@ -404,8 +404,9 @@ def rel_txt(trend, kind):
     return "mit dem Trend ✓" if kind == trend else "GEGEN den Trend ⚠"
 
 
-def alert_msg(name, tf, icon, status, dec, b, trend, sweep, extra=()):
-    """Kurze Telegram-Nachricht in fester Form: Kopf, Status, OB-Zone, Trend, FVG, Liquidity-Sweep."""
+def alert_msg(name, tf, icon, status, dec, b, trend, sweep, extra=(), headline=None):
+    """Kurze Telegram-Nachricht in fester Form: Kopf, Status, OB-Zone, Trend, FVG, Liquidity-Sweep.
+    headline: optionale Zeile ganz oben (fuer die auffaelligen H1-Einstiege)."""
     if trend == "neutral":
         tr = "?"  # kein Trend: weder mit noch gegen
     else:
@@ -415,6 +416,8 @@ def alert_msg(name, tf, icon, status, dec, b, trend, sweep, extra=()):
              f"Trend {tr}",
              f"FVG {'✓' if b['fvg'] else '?'}",
              f"Liquidity-Sweep {'✓' if sweep else '✗'}"]
+    if headline:
+        lines.insert(0, headline)
     return "\n".join(lines)
 
 
@@ -1049,7 +1052,8 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 sw = sweep_info(df, b, levels, "letzten 4 Std." if tf == "M5" else "letzten 2 Tage")
                 tg(alert_msg(name_disp, tf, icon, f"📍 {'Long' if long_ else 'Short'} Einstieg",
                              dec, b, trend, sw,
-                             extra=[f"Einstieg {price:.{dec}f}"]), chart_link(key, tf, b))
+                             extra=[f"Einstieg {price:.{dec}f}"],
+                             headline=f"🚨🚨 {tf} EINSTIEG 🚨🚨"), chart_link(key, tf, b))
                 state[skey] = now.timestamp()
 
         # ---- Frueh-Meldungen (gruene Kerze in den Block, dann gleich grosse rote Kerze; nur Signal) ----
@@ -1078,7 +1082,8 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 sw = sweep_info(df, b, levels, "letzten 4 Std." if tf == "M5" else "letzten 2 Tage")
                 tg(alert_msg(name_disp, tf, icon,
                              f"⚡ {'Long' if long_ else 'Short'} Früh-Einstieg",
-                             dec, b, trend, sw, extra=[f"Einstieg {price:.{dec}f}"]), chart_link(key, tf, b))
+                             dec, b, trend, sw, extra=[f"Einstieg {price:.{dec}f}"],
+                             headline=f"🚨🚨 {tf} EINSTIEG 🚨🚨"), chart_link(key, tf, b))
                 state[skey] = now.timestamp()
 
     try:
