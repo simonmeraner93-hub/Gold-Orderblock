@@ -735,7 +735,7 @@ def zone_out(b, df, times, levels, unit2, tf, trend, dec):
     }
     # Checkliste fuer die App: dieselben Regeln wie Telegram und Testtrades
     z["sweep"] = sweep_info(df, b, levels, unit2)
-    if b["touch_t"] is not None:
+    if b["touch_t"] is not None and tf != "D":   # D nur Anzeige: keine Bestaetigungs-Zeiten
         jc = entry_check(df, times, b, tf)
         je = early_check(df, times, b, tf)
         jm = ema_entry(df, times, b, tf)
@@ -882,6 +882,31 @@ def m15_frame(h, epic, levels, trend, dec, now, day_start):
                         if not b["adj"] and b["status"] != "ungueltig" and b["t"] >= first_t]}
 
 
+def d1_frame(d1_full, levels, trend, dec):
+    """D (Tageschart): Orderblöcke aus den Tageskerzen, nur zur Anzeige wie der H1-Reiter.
+    Keine Meldung, keine Statistik, keine Order. 'mit/gegen Trend' bezieht sich hier auf den Tagestrend (D1)."""
+    if d1_full is None:
+        return None
+    df = d1_full.iloc[:-1].reset_index(drop=True)   # die laufende Tageskerze zaehlt noch nicht
+    if len(df) < 30:
+        return None
+    tf, unit2 = "D", "letzte 20 Tage"
+    src = d1_full.iloc[-60:]                          # 60 Tageskerzen im Chart
+    first_t = int(src.iloc[0].time.timestamp())
+    blocks = find_blocks(df, strong=1.0, swing=5, neutral_k=True)
+    times = [int(x.timestamp()) for x in df.time]
+    # gueltige und ungueltige Zonen im Fenster; im Chart zeigt die App nur die gueltigen, ungueltige stehen unter "Abgeschlossen"
+    win = [b for b in blocks if b["t"] >= first_t and (b["adj"] or not ADJACENT)]
+    candles = [{
+        "t": int(r.time.timestamp()),
+        "o": round(float(r.open), dec), "h": round(float(r.high), dec),
+        "l": round(float(r.low), dec), "c": round(float(r.close), dec),
+    } for r in src.itertuples()]
+    return {"candles": candles,
+            "blocks": [zone_out(b, df, times, levels, unit2, tf, trend, dec) for b in win],
+            "day": [], "day_start": first_t, "anzeige": []}
+
+
 def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step, prev_epic):
     notify_ok = notify_ok and key not in STUMM_MARKTE   # stumme Maerkte: keine Telegram-Meldungen
     order =([prev_epic] if prev_epic else []) + [c for c in cands if c != prev_epic]
@@ -904,9 +929,12 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
     trend = get_trend(h1c)
     # Trend auf 4H und 1D nur zur Anzeige (die Einstiegsregel nutzt weiter den H1-Trend)
     trends = {"H1": trend}
+    d1_full = None   # Tageskerzen fuer den D-Reiter (werden hier schon fuer den Trend geholt)
     for tfn, res in (("H4", "HOUR_4"), ("D1", "DAY")):
         try:
             cc = get_candles(h, epic, res)
+            if tfn == "D1":
+                d1_full = cc
             trends[tfn] = get_trend(cc.iloc[:-1].reset_index(drop=True))
         except Exception as e:
             print(name, tfn, "Trend-Fehler:", e)
@@ -1147,6 +1175,13 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
             frames["M15"] = m15
     except Exception as e:
         print(name, "M15-Anzeige-Fehler:", e)
+    # D: Tages-Orderblöcke (Tageschart), nur zur Anzeige. Keine Meldung, keine Statistik, keine Order.
+    try:
+        d1 = d1_frame(d1_full, levels, trends.get("D1") or "neutral", dec)
+        if d1:
+            frames["D"] = d1
+    except Exception as e:
+        print(name, "D-Anzeige-Fehler:", e)
     # LTF-Statistiktest: H1-Zone, Bestaetigung auf M5 (nur Statistik, keine Meldung)
     try:
         ltf_tr = ltf_trades(h1c, m5c, m5_full, blocks["H1"])
