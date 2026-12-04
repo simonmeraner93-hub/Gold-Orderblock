@@ -593,9 +593,9 @@ function draw(){
   // sehr grosse Zonen (mehr als 3x die typische Kerzengroesse im Ausschnitt) nur im Chart ausblenden; Meldungen und Statistik bleiben
   const rgs=cs.map(c=>c.h-c.l).sort((a,b)=>a-b);
   const maxZoneH=3*(rgs[Math.floor(rgs.length/2)]||0);
-  // hoechstens 3 Zonen im Chart, die dem Kurs am naechsten liegen; der Rest bleibt in der Liste
+  // alle gueltigen Tagesorderbloecke (seit Tagesbeginn, dazu die Zonen der Vortage) im Chart, wie bei TraderJe
   // ungueltige Zonen erscheinen nur in der Liste unter "Abgeschlossen", nicht im Chart
-  const solid=dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH&&!zuviel(b)&&b.status!=="ungueltig"),cs,lo,hi,0)).slice(0,3);
+  const solid=dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH&&!zuviel(b)&&b.status!=="ungueltig"),cs,lo,hi,0));
   solid.forEach(b=>{
     zoneBox(b,cs,cw,W,padR,y,cl,null,false);
   });
