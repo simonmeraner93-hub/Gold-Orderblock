@@ -22,7 +22,7 @@ GAP_BASE = {"M5": 1.0, "H1": 4.0}
 STRONG = 1.5
 FVG_MIN = 0.0     # Fair Value Gap: Mindestgroesse entfaellt, eine FVG muss nur vorhanden sein (Lücke > 0). Probe, zurueckstellbar
 GROUP_MAX = 2     # so viele kleine Fortsetzungskerzen duerfen zwischen Block und Impuls liegen
-ZONE_GANZE_GRUPPE = False   # False: Zone = nur die Block-Kerze (kleinere Zonen wie bei TraderJe). True: alte Regel, Zone = ganze Gruppe
+ZONE_GANZE_GRUPPE = True    # True: alte Regel, Zone = ganze Gruppe (Standard, bleibt so bis du entscheidest). False: Zone = nur die Block-Kerze (kleinere Zonen)
 ADJACENT = True   # Orderblock muss die Kerze direkt vor dem Impuls sein (dann hängt das FVG am Block)
 CONF_WAIT = {"M5": 12, "H1": 6, "M15": 12}   # M15 nur Anzeige. Kerzen nach dem ersten Antest, in denen die Bestaetigung kommen darf (nie auf der Antest-Kerze selbst)
 SWING = 10
@@ -808,6 +808,7 @@ def impuls_blocks(df, regulaer):
             continue
         # Status wie bei den Zonen: angetestet, oder ungueltig (zwei Schluesse hintereinander auf der falschen Seite oder tief darueber)
         status, consec, zh = "frisch", 0, hi - lo
+        beruehrt = False    # Beruehrung, bevor die Kerzen die Zone je verlassen haben (Zone wird direkt wieder erreicht) -> nicht zeigen
         verlassen = False   # Impuls-Zonen sind nicht benachbart: Antest erst nach dem Verlassen der Zone
         for j in range(i + 1, len(df)):
             cj = df.iloc[j]
@@ -822,10 +823,14 @@ def impuls_blocks(df, regulaer):
                     break
             else:
                 consec = 0
+            if touch and not verlassen:
+                beruehrt = True   # noch nicht verlassen und schon wieder drin: keine gueltige Zone fuer die Anzeige
             if not touch:
                 verlassen = True
             if touch and verlassen:
                 status = "angetestet"
+        if beruehrt:
+            continue   # nur Anzeige: die naechste Kerze liegt schon im Block (ohne vorherigen Ausbruch) -> nicht zeigen
         out.append({"kind": kind, "lo": lo, "hi": hi, "t": int(df.iloc[blk].time.timestamp()),
                     "status": status, "i": i, "k": blk})
     return out
