@@ -22,6 +22,7 @@ GAP_BASE = {"M5": 1.0, "H1": 4.0}
 STRONG = 1.5
 FVG_MIN = 0.0     # Fair Value Gap: Mindestgroesse entfaellt, eine FVG muss nur vorhanden sein (Lücke > 0). Probe, zurueckstellbar
 GROUP_MAX = 2     # so viele kleine Fortsetzungskerzen duerfen zwischen Block und Impuls liegen
+ZONE_GANZE_GRUPPE = False   # False: Zone = nur die Block-Kerze (kleinere Zonen wie bei TraderJe). True: alte Regel, Zone = ganze Gruppe
 ADJACENT = True   # Orderblock muss die Kerze direkt vor dem Impuls sein (dann hängt das FVG am Block)
 CONF_WAIT = {"M5": 12, "H1": 6, "M15": 12}   # M15 nur Anzeige. Kerzen nach dem ersten Antest, in denen die Bestaetigung kommen darf (nie auf der Antest-Kerze selbst)
 SWING = 10
@@ -276,8 +277,8 @@ def find_blocks(df, loose=False, strong=None, neutral_k=False, swing=None):
                 grp_loose = bool(same)
             if same:
                 adj = True
-                if not grp_loose:
-                    # normale Gruppe: Zone = ganze Gruppe. Loose (M5, starke Zwischenkerze): nur die Orderblock-Kerze, sonst wird die Box zu gross
+                if not grp_loose and ZONE_GANZE_GRUPPE:
+                    # alte Regel: Zone = ganze Gruppe (Block plus kleine Fortsetzungskerzen). Ergab zu grosse Boxen, z.B. DAX 08:20 mit 42 Punkten
                     lo = float(df.iloc[k:i].low.min())
                     hi = float(df.iloc[k:i].high.max())
         status = "frisch"
