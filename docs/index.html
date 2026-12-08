@@ -137,6 +137,7 @@ details.card[open]>summary::before{content:"▾ "}
     <label class="tog"><input type="checkbox" id="lt" checked> Liquidity der gewählten Zone</label>
     <label class="tog"><input type="checkbox" id="ema13" checked> EMA 13 (violett) im Chart</label>
     <label class="tog"><input type="checkbox" id="lv"> Tageshoch und Tagestief</label>
+    <label class="tog"><input type="checkbox" id="las" checked> Asien Hoch und Tief (grün)</label>
     <label class="tog"><input type="checkbox" id="hz"> H1-Zonen im M5-Chart</label>
     <label class="tog"><input type="checkbox" id="nah"> Gestrichelte Nur-Anzeige-Zonen</label>
   </div>
@@ -658,6 +659,22 @@ function draw(){
     });
   }
 
+  // Asien Hoch und Tief: gleiche Art wie Tageshoch/-tief, grün (Werte kommen aus m.levels, Sitzung 00-07 Uhr)
+  if($("las").checked){
+    (m.levels||[]).forEach(l=>{
+      if(l.k!=="sess"||l.n.indexOf("Asien")!==0||!num(l.p)||l.p<lo||l.p>hi)return;
+      const yy=y(l.p);
+      ctx.strokeStyle="rgba(52,211,153,0.8)";
+      ctx.setLineDash([2,4]);
+      ctx.beginPath();ctx.moveTo(0,yy);ctx.lineTo(W-padR,yy);ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle="rgba(52,211,153,1)";
+      ctx.textAlign="right";
+      ctx.fillText(l.n+" "+fx(l.p,m),W-padR-4,yy-3);
+      ctx.textAlign="left";
+    });
+  }
+
   // Liquidity der gewaehlten Zone (siehe obLiquidity): gestrichelte orange Linie ab der OB-Kerze
   if($("lt").checked){
     const sz=selZone(m);
@@ -983,7 +1000,7 @@ $("ov").addEventListener("click",e=>{
   render();
 });
 // Schalter im Chart merken: bleiben beim naechsten Oeffnen (nur in diesem Browser)
-const TOGS=["lt","lv","hz","nah","ema13"];
+const TOGS=["lt","lv","las","hz","nah","ema13"];
 function saveTog(){try{const o={};TOGS.forEach(id=>o[id]=$(id).checked);localStorage.setItem("tog",JSON.stringify(o));}catch(e){}}
 try{const t=JSON.parse(localStorage.getItem("tog")||"null");if(t)TOGS.forEach(id=>{if(typeof t[id]==="boolean")$(id).checked=t[id];});}catch(e){}
 TOGS.forEach(id=>$(id).addEventListener("change",()=>{saveTog();render();}));
