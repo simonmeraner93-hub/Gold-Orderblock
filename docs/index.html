@@ -769,6 +769,7 @@ function checklist(b,m){
   const Y='<span class="ok">✓</span>',N='<span class="no">✗</span>',Q='<span class="q">?</span>';
   const tr=m.trend==="neutral"?null:!!b.with;
   const rows=[
+    ["BOS (Strukturbruch)", b.bos_t?Y+" "+tm(b.bos_t):Q+" unbekannt"],
     ["Antest", b.touch_t?Y+" "+tm(b.touch_t):"noch nicht"],
     ["Liquidity-Sweep", b.sweep?Y+" "+b.sweep:N],
     ["H1-Trend", tr===null?Q+" kein klarer Trend":tr?Y+" mit dem Trend":N+" gegen den Trend"],
@@ -777,8 +778,8 @@ function checklist(b,m){
     ["Früh-Einstieg", b.early_t?Y+" "+tm(b.early_t):"–"],
     ["EMA-13-Test", b.ema_t?Y+" "+tm(b.ema_t):"–"]
   ];
-  const n=[!!b.touch_t,!!b.sweep,tr===true,b.fvg==="ja",!!b.conf_t].filter(Boolean).length;
-  return '<div class="cl-h">Checkliste · '+n+' von 5 erfüllt</div><div class="cl">'+
+  const n=[!!b.bos_t,!!b.touch_t,!!b.sweep,tr===true,b.fvg==="ja",!!b.conf_t].filter(Boolean).length;
+  return '<div class="cl-h">Checkliste · '+n+' von 6 erfüllt</div><div class="cl">'+
     rows.map(r=>'<span>'+r[0]+'</span><span class="v">'+r[1]+'</span>').join("")+'</div>';
 }
 
