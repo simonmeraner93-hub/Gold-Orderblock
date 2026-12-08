@@ -53,9 +53,6 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "fvg.json
 MARKTE = [
     ("gold", "Gold", ["GOLD"]),
     ("us100", "Nasdaq 100", ["US100"]),
-    ("dax", "DAX", ["DE40", "GER40", "DAX40"]),
-    ("eurusd", "EUR/USD", ["EURUSD"]),
-    ("gbpusd", "GBP/USD", ["GBPUSD"]),
 ]
 RES = {"M5": "MINUTE_5", "H1": "HOUR"}
 TAGE = {"M5": (180, 120, 60), "H1": (540, 365, 180)}  # Tage zurueck, kuerzer falls die API weniger liefert
