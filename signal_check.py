@@ -345,6 +345,8 @@ def find_blocks(df, loose=False, strong=None, neutral_k=False, swing=None):
             "t": int(df.iloc[k].time.timestamp()), "status": status,
             "touch_t": int(df.iloc[touch_j].time.timestamp()) if touch_j is not None else None,
             "fvg": fvg, "fvg_known": known, "adj": adj,
+            # BOS (Strukturbruch): die Impulskerze hat das Hoch (Tief) der letzten sw Kerzen geschlossen. Nur Anzeige in der Checkliste
+            "bos_t": int(df.iloc[i].time.timestamp()),
             "fvg_lo": fl, "fvg_hi": fh, "fvg_t": ft, "fvg_filled": filled, "inv_t": inv_t,
             "visits": visits, "n_visits": len(visits),
         })
@@ -742,6 +744,7 @@ def zone_out(b, df, times, levels, unit2, tf, trend, dec):
     z = {
         "kind": b["kind"], "lo": round(b["lo"], dec), "hi": round(b["hi"], dec),
         "t": b["t"], "status": b["status"], "touch_t": b["touch_t"], "inv_t": b["inv_t"],
+        "bos_t": b.get("bos_t"),
         "fvg": "ja" if b["fvg"] else "offen",
         "with": trend == "neutral" or b["kind"] == trend,
         "visits": [{"t": v["t"], "in": v["in"]} for v in b["visits"][:10]],
