@@ -30,7 +30,8 @@ ZUORDNUNG WIE IM VIDEO
     Zum Vergleich: volle Position auf 1R, 2R oder 3R.
 
 ABWEICHUNGEN VOM VIDEO (wegen der Daten)
-  - Einstieg wird auf 5M bzw. 15M simuliert, nicht im 1M-Chart (1M wird nicht abgerufen).
+  - Haupteinstieg wird auf 5M bzw. 15M simuliert. Zusaetzlich Variante "1M" (Ruecksetzer im Minutenchart),
+    wenn 1M-Kerzen abgerufen werden. Regeln siehe VARIANTE 1M weiter unten.
   - Der erste Take Profit liegt im Video auf einem Level, hier auf 1R. Die Aufteilung 50/50 ist eine Annahme.
   - Sitzungen (9-12 Uhr London, 15:30-18 Uhr New York, Rom-Zeit) nur zur Auswertung, kein Filter.
 """
@@ -54,8 +55,8 @@ MARKTE = [
     ("gold", "Gold", ["GOLD"]),
     ("us100", "Nasdaq 100", ["US100"]),
 ]
-RES = {"M5": "MINUTE_5", "H1": "HOUR"}
-TAGE = {"M5": (180, 120, 60), "H1": (540, 365, 180)}  # Tage zurueck, kuerzer falls die API weniger liefert
+RES = {"M1": "MINUTE", "M5": "MINUTE_5", "H1": "HOUR"}
+TAGE = {"M1": (60, 30, 14), "M5": (180, 120, 60), "H1": (540, 365, 180)}  # Tage zurueck, kuerzer falls die API weniger liefert
 
 N_SWEEP = 10          # Sweep: Tief der letzten 10 Kerzen
 AVG_N = 20            # Durchschnittskoerper der letzten 20 Kerzen
@@ -83,6 +84,10 @@ REGELN = [
     "   Rest bis 3R. Zum Vergleich: volle Position auf 1R, 2R oder 3R. Stop und Ziel in derselben Kerze: Verlust.",
     "   Ausstieg nach 1 Tag. Ein Trade gleichzeitig je Markt und Variante.",
     "Abweichung: Einstieg auf 5M bzw. 15M statt 1M. Keine Teilgewinne und kein Break-even wie im Video.",
+    "Variante 1M (zusaetzlich, wenn 1M-Daten vorliegen): 5M-FVG in Trendrichtung innerhalb einer gehaltenen 1H/4H-Zone.",
+    "   Schwingtief T in der FVG. Der Kurs unterschreitet T innerhalb 30 Minutenkerzen. Danach schliesst eine",
+    "   bullische Kerze ueber dem Schwinghoch vor T, Koerper >= 1,5x Durchschnitt, innerhalb 60 Minutenkerzen ab T.",
+    "   Einstieg: Schluss der Bruchkerze. Stop: tiefster Punkt von T bis dahin. Ziele wie oben, Ausstieg nach 1 Tag.",
 ]
 
 
@@ -109,7 +114,7 @@ def resolve(h, cands):
 
 def fetch(h, epic, tf, days, per_call=1000):
     """Mittelkurse (Bid/Ask) in Abschnitten, damit jede Anfrage unter dem API-Limit bleibt."""
-    tfm = {"M5": 5, "H1": 60}[tf]
+    tfm = {"M1": 1, "M5": 5, "H1": 60}[tf]
     chunk = 900 * tfm / 1440.0
     end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     cur = (end - timedelta(days=days)).replace(hour=0, minute=0)
@@ -145,7 +150,7 @@ def load_offline(path):
     out = {}
     for m in d["markets"]:
         frames = {}
-        for tf in ("M5", "H1"):
+        for tf in [x for x in ("M5", "H1", "M1") if x in m["frames"]]:
             c = m["frames"][tf]["candles"]
             frames[tf] = {
                 "t": np.array([x["t"] for x in c], dtype=np.int64),
@@ -306,11 +311,11 @@ def find_setups(M, lo, hi, known):
     return out
 
 
-def sim(M, k_fill, entry, sl, R, kk):
+def sim(M, k_fill, entry, sl, R, kk, ts=TIME_STOP):
     """Ergebnis in R und Ausstiegskerze. None = noch offen am Datenende."""
     tp = entry + kk * R
     n = len(M["c"])
-    end = k_fill + TIME_STOP
+    end = k_fill + ts
     for m in range(k_fill, min(end, n)):
         if M["l"][m] <= sl:
             return -1.0, m
@@ -326,14 +331,14 @@ TEIL_ANTEIL = 0.5   # Video-Variante: Haelfte der Position wird bei 1R genommen
 TEIL_REST_R = 3     # der Rest laeuft bis 3R; nach dem ersten Teilgewinn liegt der Stop auf dem Einstieg
 
 
-def sim_teil(M, k_fill, entry, sl, R):
+def sim_teil(M, k_fill, entry, sl, R, ts=TIME_STOP):
     """Video-Variante: bei 1R die Haelfte, danach Stop auf dem Einstieg (Break-even), Rest bis 3R.
     Ergebnis in R fuer die ganze Position. Stop und Ziel in derselben Kerze: Stop zuerst.
     Ein Teilgewinn wird erst ab der naechsten Kerze auf Break-even gesetzt (konservativ)."""
     tp1 = entry + R
     tp2 = entry + TEIL_REST_R * R
     n = len(M["c"])
-    end = k_fill + TIME_STOP
+    end = k_fill + ts
     teil = False
     for m in range(k_fill, min(end, n)):
         if not teil:
@@ -353,6 +358,181 @@ def sim_teil(M, k_fill, entry, sl, R):
             return TEIL_ANTEIL * 1.0 + (1 - TEIL_ANTEIL) * rest, m
         return float(rest), m
     return None, n - 1
+
+
+# ---------- Variante 1M: Ruecksetzer im Minutenchart (Video) ----------
+# Regeln (Long-Sicht, Short ueber flip):
+#   a) 5M-FVG in Trendrichtung, die in einer gehaltenen 1H- oder 4H-Zone liegt (zum Zeitpunkt ihres Bekanntwerdens).
+#   b) Schwingtief T im 1M-Chart liegt innerhalb dieser FVG.
+#   c) Der Kurs unterschreitet T innerhalb von 30 Minutenkerzen.
+#   d) Danach schliesst eine bullische Kerze ueber dem Schwinghoch S vor T, Koerper >= 1,5x Durchschnitt,
+#      innerhalb von 60 Minutenkerzen ab T und bevor die FVG unter ihrer Unterkante schliesst.
+#   e) Einstieg: Schlusskurs dieser Bruchkerze. Stop: tiefster Punkt von T bis zur Bruchkerze.
+#      Risiko hoechstens 3x ATR(14) auf 1M. Ziele und Ausstieg wie bei der Hauptvariante, Ausstieg nach 1 Tag.
+# Schwingpunkte: Kerze mit tieferem Tief bzw. hoeherem Hoch als je eine Kerze links und rechts.
+
+TIME_STOP_1M = 1440   # Ausstieg nach 1 Tag (1440 Minutenkerzen)
+OVER_WAIT_1M = 30     # Unterschreiten von T innerhalb von 30 Minutenkerzen
+BREAK_WAIT_1M = 60    # Bruch innerhalb von 60 Minutenkerzen ab T
+
+
+def prep_1m(M):
+    """Vorberechnung auf 1M: ATR, Durchschnittskoerper, Schwingtiefs und Schwinghochs."""
+    o, h, l, c = M["o"], M["h"], M["l"], M["c"]
+    n = len(c)
+    body = np.abs(c - o)
+    avg = np.full(n, np.nan)
+    cs = np.concatenate([[0.0], np.cumsum(body)])
+    if n > AVG_N:
+        avg[AVG_N:] = (cs[AVG_N:n] - cs[0:n - AVG_N]) / AVG_N
+    prev_c = np.concatenate([[c[0]], c[:-1]]) if n else c
+    tr = np.maximum(h - l, np.maximum(np.abs(h - prev_c), np.abs(l - prev_c)))
+    atr = pd.Series(tr).rolling(ATR_N).mean().values
+    sw_lo = np.zeros(n, dtype=bool)
+    sw_hi = np.zeros(n, dtype=bool)
+    if n > 2:
+        sw_lo[1:n - 1] = (l[1:n - 1] < l[:n - 2]) & (l[1:n - 1] < l[2:])
+        sw_hi[1:n - 1] = (h[1:n - 1] > h[:n - 2]) & (h[1:n - 1] > h[2:])
+    return {"t": M["t"], "o": o, "h": h, "l": l, "c": c, "avg": avg, "atr": atr,
+            "sw_lo": np.nonzero(sw_lo)[0], "sw_hi": np.nonzero(sw_hi)[0]}
+
+
+def held_zones(Z, tfs, M5):
+    """1H/4H-Zonen (Long-Sicht), die vor ihrem Bruch beruehrt wurden.
+    Liste (Unterkante, Oberkante, bekannt ab, Beruehrung ab, Bruch ab). Bruch = np.inf, wenn keiner."""
+    out = []
+    t5, l5, c5 = M5["t"], M5["l"], M5["c"]
+    for lo, hi, known in find_gaps(Z, tfs):
+        j0 = int(np.searchsorted(t5, known, side="left"))
+        tou = np.nonzero(l5[j0:] <= hi)[0]
+        if len(tou) == 0:
+            continue
+        jt = j0 + int(tou[0])
+        if np.any(c5[j0:jt + 1] < lo):
+            continue                              # vor der Beruehrung gebrochen: nicht gueltig
+        brk = np.nonzero(c5[jt:] < lo)[0]
+        t_brk = float(t5[jt + int(brk[0])]) if len(brk) else float("inf")
+        out.append((lo, hi, known, float(t5[jt]), t_brk))
+    return out
+
+
+def find_setup_1m(M, P, lo, hi, known):
+    """Erstes gueltiges Ruecksetzer-Setup innerhalb der 5M-FVG (lo bis hi, ab known), Long-Sicht.
+    Gibt None zurueck, wenn keins gefunden wird."""
+    t, h, l, c, o = M["t"], M["h"], M["l"], M["c"], M["o"]
+    n = len(c)
+    i0 = int(np.searchsorted(t, known, side="left"))
+    i1 = min(int(np.searchsorted(t, known + ZONE_AGE, side="left")), n)
+    if i0 >= i1:
+        return None
+    unter = np.nonzero(c[i0:i1] < lo)[0]
+    cb = i0 + int(unter[0]) if len(unter) else n      # erster 1M-Schluss unter der FVG: danach kein Setup
+    for p in P["sw_lo"][(P["sw_lo"] > i0) & (P["sw_lo"] < i1 - 1)]:
+        p = int(p)
+        if p >= cb or not (lo <= l[p] <= hi):
+            continue
+        pos = int(np.searchsorted(P["sw_hi"], p - 2, side="right")) - 1
+        if pos < 0 or P["sw_hi"][pos] < i0:
+            continue
+        q = int(P["sw_hi"][pos])
+        S = float(h[q])
+        ov = np.nonzero(l[p + 1:min(p + 1 + OVER_WAIT_1M, n)] < l[p])[0]
+        if len(ov) == 0:
+            continue
+        k = p + 1 + int(ov[0])
+        br_end = min(p + BREAK_WAIT_1M + 1, n, cb)
+        seg = np.arange(k + 1, br_end)
+        if len(seg) == 0:
+            continue
+        body = np.abs(c[seg] - o[seg])
+        ok = (c[seg] > S) & (c[seg] > o[seg]) & (body >= DISP_BODY * P["avg"][seg])
+        if not np.any(ok):
+            continue
+        k2 = int(seg[int(np.argmax(ok))])
+        sl = float(l[p:k2 + 1].min())
+        entry = float(c[k2])
+        R = entry - sl
+        a = P["atr"][k2]
+        if not (R > 0 and a == a and R <= MAX_RISK_ATR * a):
+            continue
+        return {"p": p, "q": q, "k": k2, "k_fill": k2 + 1, "entry": entry, "sl": sl, "R": R,
+                "t_entry": int(t[k2])}
+    return None
+
+
+def summarize(trades, t_split):
+    """Gleiche Auswertung wie bei der Hauptvariante: je Markt und Ziel nur ein Trade gleichzeitig."""
+    varianten, gewaehlt = {}, {}
+    for kk in list(RRS) + ["teil"]:
+        busy = -1
+        taken = []
+        for tr in trades:
+            if tr["t_fill"] < busy:
+                continue
+            taken.append(tr)
+            busy = tr["t_exit"][kk] if tr["res"][kk] is not None else float("inf")
+        gewaehlt[kk] = {id(tr) for tr in taken}
+        rs = [tr["res"][kk] for tr in taken]
+        spaet = [tr["res"][kk] for tr in taken if tr["t_fill"] >= t_split]
+        sess = {name: stats([tr["res"][kk] for tr in taken if tr["sitzung"] == name], kk)
+                for name in ("09-12 Uhr", "15:30-18 Uhr", "uebrige")}
+        varianten[str(kk)] = {"gesamt": stats(rs, kk), "letztes_drittel": stats(spaet, kk), "sitzung": sess}
+    return varianten, gewaehlt
+
+
+def analyse_1m(M5, H1, M1):
+    """Variante 1M: Ruecksetzer im Minutenchart innerhalb einer 5M-FVG, die in einer gehaltenen 1H/4H-Zone liegt."""
+    trH = trend_arr(H1)
+    kn1 = H1["t"] + 3600
+    t0 = int(M5["t"][0])
+    t_split = t0 + (int(M5["t"][-1]) - t0) * 2 / 3
+    H4 = agg(H1, 14400, 3)
+    trades = []
+    container_n = 0
+    for sign in (1, -1):
+        M5f, M1f = flip(M5, sign), flip(M1, sign)
+        P = prep_1m(M1f)
+        held = held_zones(flip(H1, sign), 3600, M5f) + held_zones(flip(H4, sign), 14400, M5f)
+        for lo, hi, known in find_gaps(M5f, 300):
+            if known < t0:
+                continue
+            ok = any(zl <= hi and zh >= lo and tt <= known < tb and known <= zk + ZONE_AGE
+                     for zl, zh, zk, tt, tb in held)
+            if not ok:
+                continue
+            container_n += 1
+            su = find_setup_1m(M1f, P, lo, hi, known)
+            if su is None:
+                continue
+            ih = int(np.searchsorted(kn1, su["t_entry"], side="right") - 1)
+            if ih < 0 or trH[ih] != sign:
+                continue
+            res, ex = {}, {}
+            for kk in RRS:
+                r, m = sim(M1f, su["k_fill"], su["entry"], su["sl"], su["R"], kk, TIME_STOP_1M)
+                res[kk] = r
+                ex[kk] = int(M1f["t"][m])
+            r, m = sim_teil(M1f, su["k_fill"], su["entry"], su["sl"], su["R"], TIME_STOP_1M)
+            res["teil"] = r
+            ex["teil"] = int(M1f["t"][m])
+            zlo, zhi = (lo, hi) if sign == 1 else (-hi, -lo)
+            trades.append({
+                "richtung": "long" if sign == 1 else "short", "t_fill": su["t_entry"],
+                "t_exit": ex, "res": res, "einstieg": round(sign * su["entry"], 2),
+                "stop": round(sign * su["sl"], 2), "zone": [round(zlo, 2), round(zhi, 2)],
+                "sitzung": sitzung(su["t_entry"]),
+            })
+    trades.sort(key=lambda x: x["t_fill"])
+    varianten, gewaehlt = summarize(trades, t_split)
+    setups = []
+    for tr in trades[-40:]:
+        rec = {x: tr[x] for x in ("richtung", "einstieg", "stop", "zone", "sitzung")}
+        rec["zeit"] = fmt(tr["t_fill"])
+        rec["ergebnis"] = {str(kk): tr["res"][kk] for kk in list(RRS) + ["teil"]}
+        rec["genommen_teil"] = id(tr) in gewaehlt["teil"]
+        setups.append(rec)
+    return {"container_gesamt": container_n, "setups_gesamt": len(trades),
+            "varianten": varianten, "setups": setups}
 
 
 def sitzung(ts):
@@ -481,14 +661,14 @@ def main():
                 print(f"{name}: kein Epic gefunden", flush=True)
                 continue
             frames = {}
-            for tf in ("M5", "H1"):
+            for tf in ("M5", "H1", "M1"):
                 for days in TAGE[tf]:
                     try:
                         frames[tf] = fetch(h, ep, tf, days)
                         break
                     except Exception as e:  # kuerzere Historie versuchen
                         print(f"{name} {tf} {days} Tage: {e}", flush=True)
-            if len(frames) == 2:
+            if "M5" in frames and "H1" in frames:     # 1M ist optional
                 quellen[key] = (name, frames)
 
     maerkte = []
@@ -498,10 +678,12 @@ def main():
         _, frames = quellen[key]
         M5, H1 = frames["M5"], frames["H1"]
         ergebnis = analyse(M5, H1)
+        einstieg_1m = analyse_1m(M5, H1, frames["M1"]) if "M1" in frames else None
         maerkte.append({
             "key": key, "name": name,
             "zeitraum": {"M5": [fmt(M5["t"][0]), fmt(M5["t"][-1])], "H1": [fmt(H1["t"][0]), fmt(H1["t"][-1])]},
             "zonen": ergebnis,
+            "einstieg_1m": einstieg_1m,
         })
         print(f"{name}: ok", flush=True)
 
@@ -513,7 +695,11 @@ def main():
                       "einstieg_kerzen": ENTRY_WAIT, "ausstieg_kerzen": TIME_STOP, "zone_stunden": 72,
                       "max_risiko_atr": MAX_RISK_ATR, "ziele_R": list(RRS),
                       "hauptziel": "teil", "teil": {"anteil_bei_1R": TEIL_ANTEIL, "rest_ziel_R": TEIL_REST_R},
-                      "manipulation": {"H1": "5M", "4H": "15M"}},
+                      "manipulation": {"H1": "5M", "4H": "15M"},
+                      "einstieg_1m": {"schwung": "1 Kerze links und rechts", "ueberschreiten_kerzen": OVER_WAIT_1M,
+                                      "bruch_kerzen": BREAK_WAIT_1M, "ausstieg_kerzen": TIME_STOP_1M,
+                                      "koerper_faktor": DISP_BODY, "max_risiko_atr": MAX_RISK_ATR,
+                                      "einstieg": "Schluss der Bruchkerze"}},
         "maerkte": maerkte,
     }
     write(res, a.out)
