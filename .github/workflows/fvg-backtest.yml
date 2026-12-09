@@ -21,7 +21,7 @@ jobs:
           python-version: '3.11'
       - run: pip install pandas numpy requests
       - name: FVG-Backtest rechnen (Capital.com Demo-Historie)
-        run: python fvg-strategie/fvg_strategie.py --out docs/fvg.json
+        run: python fvg_strategie.py --out docs/fvg.json
         env:
           CAPITAL_API_KEY: ${{ secrets.CAPITAL_API_KEY }}
           CAPITAL_IDENTIFIER: ${{ secrets.CAPITAL_IDENTIFIER }}
