@@ -163,31 +163,58 @@ def get_trend(h1):
 STRUKTUR_N = 2   # Swing-Punkt: Hoch bzw. Tief mit 2 Kerzen links und rechts, bestaetigt nach 2 Kerzen. Nur Anzeige
 
 
-def struktur(df, n=STRUKTUR_N):
-    """1H-Marktstruktur, nur Anzeige (kein Alarm, keine Statistik, keine Order).
+def struktur_verlauf(df, n=STRUKTUR_N):
+    """1H-Marktstruktur nach jeder abgeschlossenen Kerze: Liste gleicher Laenge wie df, vor dem ersten Bruch neutral.
+    Nur Anzeige und Statistik (kein Alarm, keine Order).
     Swing-Hoch: Hoch, das die n Kerzen davor und danach nicht ueberragt. Swing-Tief analog.
     Bruch nach oben: Schluss ueber dem letzten Swing-Hoch -> long. Bruch nach unten: Schluss unter dem
     letzten Swing-Tief -> short. Gilt bis zum naechsten Bruch in die andere Richtung.
-    Jedes Swing-Level wird nur einmal gebrochen. df: abgeschlossene H1-Kerzen (time, high, low, close)."""
+    Jedes Swing-Level wird nur einmal gebrochen. df: Kerzen mit time, high, low, close."""
     hi = df["high"].to_numpy()
     lo = df["low"].to_numpy()
     cl = df["close"].to_numpy()
     zeit = df["time"]
     swing_hoch = swing_tief = None
     res = {"richtung": "neutral", "t": None, "preis": None}
-    for j in range(2 * n, len(df)):
-        k = j - n                       # Kandidat, bestaetigt durch die n Kerzen bis j
-        if hi[k] > hi[k - n:k].max() and hi[k] >= hi[k + 1:j + 1].max():
-            swing_hoch = hi[k]
-        if lo[k] < lo[k - n:k].min() and lo[k] <= lo[k + 1:j + 1].min():
-            swing_tief = lo[k]
-        if swing_hoch is not None and cl[j] > swing_hoch:
-            res = {"richtung": "long", "t": int(zeit.iloc[j].timestamp()), "preis": float(swing_hoch)}
-            swing_hoch = None
-        elif swing_tief is not None and cl[j] < swing_tief:
-            res = {"richtung": "short", "t": int(zeit.iloc[j].timestamp()), "preis": float(swing_tief)}
-            swing_tief = None
-    return res
+    verlauf = []
+    for j in range(len(df)):
+        if j >= 2 * n:
+            k = j - n                   # Kandidat, bestaetigt durch die n Kerzen bis j
+            if hi[k] > hi[k - n:k].max() and hi[k] >= hi[k + 1:j + 1].max():
+                swing_hoch = hi[k]
+            if lo[k] < lo[k - n:k].min() and lo[k] <= lo[k + 1:j + 1].min():
+                swing_tief = lo[k]
+            if swing_hoch is not None and cl[j] > swing_hoch:
+                res = {"richtung": "long", "t": int(zeit.iloc[j].timestamp()), "preis": float(swing_hoch)}
+                swing_hoch = None
+            elif swing_tief is not None and cl[j] < swing_tief:
+                res = {"richtung": "short", "t": int(zeit.iloc[j].timestamp()), "preis": float(swing_tief)}
+                swing_tief = None
+        verlauf.append(res)
+    return verlauf
+
+
+def struktur(df, n=STRUKTUR_N):
+    """Aktueller Stand der 1H-Struktur (letzter Bruch), siehe struktur_verlauf."""
+    v = struktur_verlauf(df, n)
+    return v[-1] if v else {"richtung": "neutral", "t": None, "preis": None}
+
+
+def struktur_richtung(df, n=STRUKTUR_N):
+    """Richtung je Kerze als Zahl wie trend_series: 1 long, -1 short, 0 neutral."""
+    return np.array([{"long": 1, "short": -1}.get(r["richtung"], 0) for r in struktur_verlauf(df, n)], dtype=int)
+
+
+def struktur_filter(h1):
+    """Testvariante: Trade nur in Richtung der 1H-Struktur zum Einstiegszeitpunkt (letzte abgeschlossene H1-Kerze).
+    Solange noch kein Bruch da ist (neutral), gibt es keinen Trade."""
+    rich = struktur_richtung(h1)
+    h1_open = [int(x.timestamp()) for x in h1.time]
+
+    def ok(t_close, long_):
+        q = bisect.bisect_right(h1_open, t_close - 3600) - 1
+        return q >= 0 and int(rich[q]) == (1 if long_ else -1)
+    return ok
 
 
 def calc_levels(h1, last, step, dec):
@@ -652,14 +679,17 @@ def ltf_trades(h1, m5, m5_full, blocks_h1):
     return trades
 
 
-def paper_stats(dfs, blocks_all, entry_fn=entry_check, tag=""):
+def paper_stats(dfs, blocks_all, entry_fn=entry_check, tag="", filter_fn=None):
     """Testtrades 1:1 ueber alle Zonen der geladenen Kerzen - auch ueber Zonen, die danach
     durchbrochen wurden (sonst wuerden gerade die Stops fehlen). Regeln wie beim Einstiegsalarm.
-    entry_fn bestimmt den Einstieg (Standard: Bestaetigungskerze; Variante: EMA 13)."""
+    entry_fn bestimmt den Einstieg (Standard: Bestaetigungskerze; Variante: EMA 13).
+    filter_fn(t_close, long_) bestimmt die erlaubte Richtung (Standard: H1-Trend; Variante: 1H-Struktur)."""
     stats, trades = {}, []
     h1df = dfs["H1"][0]
     tr_h1 = trend_series(h1df)
     h1_open = [int(x.timestamp()) for x in h1df.time]
+    if filter_fn is None:
+        filter_fn = lambda t_close, long_: trend_ok(tr_h1, h1_open, t_close, long_)
     for tf, (df, full, mins) in dfs.items():
         times = [int(x.timestamp()) for x in df.time]
         z = sl = o = 0
@@ -675,8 +705,8 @@ def paper_stats(dfs, blocks_all, entry_fn=entry_check, tag=""):
             if j is None:
                 continue
             long_ = b["kind"] == "long"
-            if not trend_ok(tr_h1, h1_open, times[j] + mins * 60, long_):
-                continue   # Statistik nur in Trendrichtung
+            if not filter_fn(times[j] + mins * 60, long_):
+                continue   # Statistik nur in der erlaubten Richtung (Trend bzw. Struktur)
             price = float(df.iloc[j].close)
             stop = b["lo"] if long_ else b["hi"]
             risk = abs(price - stop)
@@ -1179,6 +1209,13 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
         print(name, "EMA-Statistik-Fehler:", e)
         ema_trades = []
 
+    # Struktur-Variante: gleicher Einstieg wie die Hauptregel, nur die Richtung kommt aus der 1H-Struktur
+    try:
+        _, struk_trades = paper_stats(dfs, blocks, tag="struk", filter_fn=struktur_filter(h1c))
+    except Exception as e:
+        print(name, "Struktur-Statistik-Fehler:", e)
+        struk_trades = []
+
     # ---- App-Daten ----
     above = [l for l in levels if l["p"] > last]
     below = [l for l in levels if l["p"] < last]
@@ -1246,7 +1283,8 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
         "key": key, "name": name, "epic": epic, "dec": dec, "trend": trend, "trends": trends,
         "struktur": struktur(h1c),
         "price": round(float(m5_full["close"].iloc[-1]), dec), "levels": levels, "keyl": keyl, "frames": frames,
-        "stats": stats, "trades": trades, "ema_trades": ema_trades, "ltf_trades": ltf_tr,
+        "stats": stats, "trades": trades, "ema_trades": ema_trades, "struk_trades": struk_trades,
+        "ltf_trades": ltf_tr,
     }
 
 
@@ -1311,6 +1349,19 @@ def main():
         m["ltf_stats"] = e.get("stats", {})
         m["ltf_trades"] = e.get("trades", [])
 
+    # Struktur-Variante: eigene Speicherung, nur Statistik (kein Alarm, keine Order)
+    struk_prev = {"log": prev.get("struk_log", []), "archive": prev.get("struk_archive", {}),
+                  "log_since": prev.get("struk_log_since")}
+    struk_in = [{"key": m["key"], "stale": m.get("stale", False), "trades": m.get("struk_trades", [])} for m in out]
+    try:
+        slog, sarchive, ssince = merge_log(struk_prev, struk_in, now)
+    except Exception as e:
+        print("Struktur-Log-Fehler:", e)
+        slog, sarchive, ssince = struk_prev["log"], struk_prev["archive"], struk_prev["log_since"]
+    for m, e in zip(out, struk_in):
+        m["struk_stats"] = e.get("stats", {})
+        m["struk_trades"] = e.get("trades", [])
+
     # Langzeit-Statistik (stats_long.py, eigener taeglicher Lauf): ersetzt die Zaehler, wenn vorhanden und passend.
     # Die Testtrade-Listen bleiben wie bisher aus dem 14-Tage-Speicher. Alarme haengen nicht daran.
     long = load_long()
@@ -1323,6 +1374,8 @@ def main():
                 m["stats"] = x["stats"]
                 m["ema_stats"] = x["ema_stats"]
                 m["ltf_stats"] = x["ltf_stats"]
+                if "struk_stats" in x:
+                    m["struk_stats"] = x["struk_stats"]
         long_meta = {"computed": long.get("computed"), "days": long.get("days")}
 
     with open("docs/data.json", "w") as f:
@@ -1330,6 +1383,7 @@ def main():
                    "archive": archive, "log_since": since,
                    "ema_log": elog, "ema_archive": earchive, "ema_log_since": esince,
                    "ltf_log": llog, "ltf_archive": larchive, "ltf_log_since": lsince,
+                   "struk_log": slog, "struk_archive": sarchive, "struk_log_since": ssince,
                    "stats_long": long_meta},
                   f, separators=(",", ":"))
     save_state(state)

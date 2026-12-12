@@ -76,5 +76,31 @@ check("flacher Verlauf: neutral", S.struktur(serie([100.0] * 40))["richtung"] ==
 # 7 Zu wenige Kerzen: neutral, kein Fehler
 check("zu kurze Reihe: neutral", S.struktur(serie([100.0, 101.0, 99.0]))["richtung"] == "neutral")
 
+# 8 Verlauf je Kerze und Richtungsfilter der Statistik-Variante
+V = S.struktur_verlauf(D)
+check("Verlauf hat je Kerze einen Eintrag", len(V) == len(D))
+check("Verlauf endet im aktuellen Stand", V[-1] == r)
+RI = S.struktur_richtung(D)
+check("Richtung vor dem Bruch short, ab dem Bruch long", RI[BRUCH_OBEN - 1] == -1 and RI[BRUCH_OBEN] == 1)
+
+
+def schluss(i):
+    """Zeitpunkt, zu dem Kerze i geschlossen ist (Unix-Sekunden)."""
+    return int(D.time.iloc[i].timestamp()) + 3600
+
+
+f = S.struktur_filter(D)
+check("Long nach dem Bruch erlaubt", f(schluss(BRUCH_OBEN), True))
+check("Long vor dem Bruch nicht erlaubt", not f(schluss(BRUCH_OBEN - 1), True))
+check("Short nach dem Bruch nicht erlaubt", not f(schluss(BRUCH_OBEN), False))
+flach = serie([100.0] * 40)
+check("ohne Struktur (neutral): kein Trade", not S.struktur_filter(flach)(schluss(39), True))
+
+# 9 Statistik mit und ohne Filter laeuft (ohne Zonen: nur das Geruest)
+st, tr = S.paper_stats({"H1": (D, D, 60)}, {"H1": []}, tag="struk", filter_fn=f)
+check("paper_stats mit Struktur-Filter laeuft", "H1" in st and tr == [])
+st2, _ = S.paper_stats({"H1": (D, D, 60)}, {"H1": []})
+check("paper_stats ohne Filter (Standard) laeuft", "H1" in st2)
+
 print("ALLE TESTS OK" if FEHLER == 0 else f"{FEHLER} TEST(S) FEHLGESCHLAGEN")
 sys.exit(1 if FEHLER else 0)
