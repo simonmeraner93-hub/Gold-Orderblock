@@ -584,6 +584,37 @@ def ema_entry(df, times, b, tf):
     return None
 
 
+def engulfing_check(df, times, b, tf):
+    """Nur Anzeige in der Checkliste (kein Alarm, keine Statistik, kein Einstieg).
+    Engulfing = zwei Kerzen, deren Koerper die Vorgaenger-Kerze ganz umschliesst (nur Koerper, Dochte zaehlen nicht).
+    Long-Zone: rote Kerze, dann gruene Kerze, die deren Koerper umschliesst (bullisch).
+    Short-Zone: gruene Kerze, dann rote Kerze, die deren Koerper umschliesst (baerisch).
+    Die zweite Kerze muss nach dem ersten Antest kommen (die Antest-Kerze selbst kann die erste sein).
+    Gleiches Zeitfenster wie die Bestaetigung. Gibt den Index der zweiten Kerze oder None."""
+    if b["touch_t"] is None:
+        return None
+    j0 = next((j for j, t in enumerate(times) if t >= b["touch_t"]), None)
+    if j0 is None:
+        return None
+    long_ = b["kind"] == "long"
+    for j in range(j0 + 1, min(len(df), j0 + 1 + CONF_WAIT[tf])):
+        c = df.iloc[j]
+        p = df.iloc[j - 1]
+        if (long_ and c.close < b["lo"]) or (not long_ and c.close > b["hi"]):
+            return None  # Zone durchbrochen
+        if long_:
+            farbe_ok = p.close < p.open and c.close > c.open    # rot, dann gruen
+        else:
+            farbe_ok = p.close > p.open and c.close < c.open    # gruen, dann rot
+        if not farbe_ok:
+            continue
+        p_lo, p_hi = min(p.open, p.close), max(p.open, p.close)
+        c_lo, c_hi = min(c.open, c.close), max(c.open, c.close)
+        if c_lo <= p_lo and c_hi >= p_hi:
+            return j
+    return None
+
+
 def trend_series(h1):
     """Trend je H1-Kerze, gleiche Regel wie get_trend (EMA20/EMA50 und Schlusskurs). 1 long, -1 short, 0 neutral."""
     c = h1["close"]
@@ -830,9 +861,11 @@ def zone_out(b, df, times, levels, unit2, tf, trend, dec):
         jc = entry_check(df, times, b, tf)
         je = early_check(df, times, b, tf)
         jm = ema_entry(df, times, b, tf)
+        jg = engulfing_check(df, times, b, tf)   # nur Anzeige in der Checkliste
         z["conf_t"] = times[jc] if jc is not None else None
         z["early_t"] = times[je] if je is not None else None
         z["ema_t"] = times[jm] if jm is not None else None
+        z["eng_t"] = times[jg] if jg is not None else None
     if b["fvg"] and not b["fvg_filled"]:
         z["f_lo"] = round(b["fvg_lo"], dec)
         z["f_hi"] = round(b["fvg_hi"], dec)
