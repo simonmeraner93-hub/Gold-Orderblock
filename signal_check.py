@@ -160,6 +160,36 @@ def get_trend(h1):
     return "neutral"
 
 
+STRUKTUR_N = 2   # Swing-Punkt: Hoch bzw. Tief mit 2 Kerzen links und rechts, bestaetigt nach 2 Kerzen. Nur Anzeige
+
+
+def struktur(df, n=STRUKTUR_N):
+    """1H-Marktstruktur, nur Anzeige (kein Alarm, keine Statistik, keine Order).
+    Swing-Hoch: Hoch, das die n Kerzen davor und danach nicht ueberragt. Swing-Tief analog.
+    Bruch nach oben: Schluss ueber dem letzten Swing-Hoch -> long. Bruch nach unten: Schluss unter dem
+    letzten Swing-Tief -> short. Gilt bis zum naechsten Bruch in die andere Richtung.
+    Jedes Swing-Level wird nur einmal gebrochen. df: abgeschlossene H1-Kerzen (time, high, low, close)."""
+    hi = df["high"].to_numpy()
+    lo = df["low"].to_numpy()
+    cl = df["close"].to_numpy()
+    zeit = df["time"]
+    swing_hoch = swing_tief = None
+    res = {"richtung": "neutral", "t": None, "preis": None}
+    for j in range(2 * n, len(df)):
+        k = j - n                       # Kandidat, bestaetigt durch die n Kerzen bis j
+        if hi[k] > hi[k - n:k].max() and hi[k] >= hi[k + 1:j + 1].max():
+            swing_hoch = hi[k]
+        if lo[k] < lo[k - n:k].min() and lo[k] <= lo[k + 1:j + 1].min():
+            swing_tief = lo[k]
+        if swing_hoch is not None and cl[j] > swing_hoch:
+            res = {"richtung": "long", "t": int(zeit.iloc[j].timestamp()), "preis": float(swing_hoch)}
+            swing_hoch = None
+        elif swing_tief is not None and cl[j] < swing_tief:
+            res = {"richtung": "short", "t": int(zeit.iloc[j].timestamp()), "preis": float(swing_tief)}
+            swing_tief = None
+    return res
+
+
 def calc_levels(h1, last, step, dec):
     df = h1.copy()
     df["date"] = df.time.dt.date
@@ -1214,6 +1244,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
 
     return {
         "key": key, "name": name, "epic": epic, "dec": dec, "trend": trend, "trends": trends,
+        "struktur": struktur(h1c),
         "price": round(float(m5_full["close"].iloc[-1]), dec), "levels": levels, "keyl": keyl, "frames": frames,
         "stats": stats, "trades": trades, "ema_trades": ema_trades, "ltf_trades": ltf_tr,
     }
