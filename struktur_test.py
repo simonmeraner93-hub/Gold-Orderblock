@@ -102,5 +102,13 @@ check("paper_stats mit Struktur-Filter laeuft", "H1" in st and tr == [])
 st2, _ = S.paper_stats({"H1": (D, D, 60)}, {"H1": []})
 check("paper_stats ohne Filter (Standard) laeuft", "H1" in st2)
 
+# 10 Trendwechsel: Wechsel zwischen long und short, der erste Bruch aus neutral zaehlt nicht
+W1 = S.struktur_wechsel(D)
+check("Trendwechsel ohne zweiten Bruch: nur der Wechsel short -> long", len(W1) == 1 and W1[0]["richtung"] == "long")
+check("Trendwechsel-Zeit ist die Bruch-Kerze", W1 and W1[0]["t"] == int(D.time.iloc[BRUCH_OBEN].timestamp()))
+W2 = S.struktur_wechsel(D2)
+check("zwei Wechsel: short -> long -> short", [w["richtung"] for w in W2] == ["long", "short"])
+check("ohne Bruch keine Wechsel", S.struktur_wechsel(flach) == [])
+
 print("ALLE TESTS OK" if FEHLER == 0 else f"{FEHLER} TEST(S) FEHLGESCHLAGEN")
 sys.exit(1 if FEHLER else 0)

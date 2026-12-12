@@ -205,6 +205,19 @@ def struktur_richtung(df, n=STRUKTUR_N):
     return np.array([{"long": 1, "short": -1}.get(r["richtung"], 0) for r in struktur_verlauf(df, n)], dtype=int)
 
 
+def struktur_wechsel(df, n=STRUKTUR_N, max_n=5):
+    """Trendwechsel auf 1H: jeder Wechsel von long nach short oder umgekehrt. Der erste Bruch aus neutral zaehlt nicht.
+    Liste der letzten max_n Wechsel mit Zeit und neuer Richtung. Nur Anzeige in der Checkliste."""
+    out = []
+    alt = None
+    for r in struktur_verlauf(df, n):
+        if r["richtung"] in ("long", "short"):
+            if alt is not None and r["richtung"] != alt:
+                out.append({"t": r["t"], "richtung": r["richtung"]})
+            alt = r["richtung"]
+    return out[-max_n:]
+
+
 def struktur_filter(h1):
     """Testvariante: Trade nur in Richtung der 1H-Struktur zum Einstiegszeitpunkt (letzte abgeschlossene H1-Kerze).
     Solange noch kein Bruch da ist (neutral), gibt es keinen Trade."""
@@ -1282,6 +1295,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
     return {
         "key": key, "name": name, "epic": epic, "dec": dec, "trend": trend, "trends": trends,
         "struktur": struktur(h1c),
+        "struktur_wechsel": struktur_wechsel(h1c),
         "price": round(float(m5_full["close"].iloc[-1]), dec), "levels": levels, "keyl": keyl, "frames": frames,
         "stats": stats, "trades": trades, "ema_trades": ema_trades, "struk_trades": struk_trades,
         "ltf_trades": ltf_tr,
