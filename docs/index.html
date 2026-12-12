@@ -368,7 +368,18 @@ function trendLine(m){
     if(neu.length)parts.push(j(neu)+" neutral");
     s=(side==="long"?"Long":"Short")+": "+parts.join(", ");
   }
-  return '<div class="tiles">'+tiles+'</div><div>'+s+'</div>';
+  // 1H-Struktur (letzter Swing-Bruch, nur Anzeige). Kann in eine andere Richtung zeigen als der 1H-Trend.
+  const sk=m.struktur;
+  let stile="";
+  if(sk){
+    const sr=sk.richtung;
+    stile=(sr==="long"||sr==="short")
+      ? ' <span class="badge '+sr+'">1H Struktur '+(sr==="long"?"▲ Long":"▼ Short")+' seit '+tm(sk.t)+'</span>'
+      : ' <span class="badge neutral">1H Struktur ◆ neutral</span>';
+  }
+  const gegen=sk&&(sk.richtung==="long"||sk.richtung==="short")&&(T.H1==="long"||T.H1==="short")&&sk.richtung!==T.H1;
+  const konflikt=gegen?'<div>1H-Trend und 1H-Struktur zeigen in verschiedene Richtungen.</div>':"";
+  return '<div class="tiles">'+tiles+stile+'</div><div>'+s+'</div>'+konflikt;
 }
 
 function info(){
