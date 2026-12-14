@@ -48,6 +48,12 @@ ol.steps b{color:var(--txt)}
 .tbl th{color:var(--mut);font-weight:600;font-size:12px}
 .g{color:var(--long)}.r{color:var(--short)}.m{color:var(--mut)}
 .sub{font-size:13px;color:var(--mut);margin-top:10px}
+.pick{margin-top:10px}
+.pbox{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px;font-size:13px;line-height:1.5}
+.pbox b{color:var(--txt);font-weight:600}
+.pbox .sm{color:var(--mut);font-size:12px}
+tr.pr{cursor:pointer}
+tr.pr:active td{background:var(--card2)}
 </style>
 </head>
 <body>
@@ -56,7 +62,7 @@ ol.steps b{color:var(--txt)}
     <div><a class="back" href="index.html">&larr; Orderblock-Radar</a><h1>FVG-Radar</h1></div>
     <div id="upd">lädt …</div>
   </header>
-  <p class="note">Nur Gold und Nasdaq. Gezeigt werden nur gültige FVGs (nicht gebrochen, nicht verfallen) in Richtung des H1-Trends. Keine Handelsempfehlung.</p>
+  <p class="note">Nur Gold und Nasdaq. Gezeigt werden nur gültige FVGs (nicht gebrochen, nicht verfallen) in Richtung des H1-Trends. Es zählen nur fertige Kerzen: die laufende Stunde ändert nichts, bis sie vorbei ist. Keine Handelsempfehlung.</p>
 
   <div class="sec">Märkte</div>
   <div class="mk" id="mk"></div>
@@ -79,6 +85,7 @@ ol.steps b{color:var(--txt)}
     </div>
     <canvas id="cv"></canvas>
     <div class="info" id="info"></div>
+    <div id="pick" class="pick"></div>
   </div>
 
   <div class="sec">Ablauf aus dem Video</div>
@@ -111,7 +118,7 @@ const COL={H1:"#60a5fa",M15:"#2dd4bf","4H":"#c084fc",M5:"#fbbf24"};
 const NVIS={M5:90,M15:70,H1:60,"4H":40};
 const ZONE_AGE=72*3600;
 const ST={sel:"gold",ctf:"H1",gtf:{H1:true,"4H":true,M15:false,M5:true},liq:false,sw:true,di:true,n:60,off:0};
-let DATA=null, FV=null;
+let DATA=null, FV=null, PICK=[], HITS=[], LISTE=[];
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
@@ -134,8 +141,13 @@ function candles(m,tf){
 }
 
 // Fair Value Gap: Luecke zwischen Kerze 1 und 3. Status: offen / gehalten / gebrochen / verfallen
-function gapsOf(cs,tf){
-  const s=SEC[tf], out=[];
+// Nur fertige Kerzen: eine laufende Stunde (oder ein 4H-Block mit fehlender Stunde) kann sich noch aendern.
+// Stichtag = Stand der Daten (data.json), damit die Anzeige zu den gelieferten Kerzen passt.
+function stichtag(){ const u=DATA&&DATA.updated?Date.parse(DATA.updated)/1000:NaN; return isNaN(u)?Date.now()/1000:u; }
+function fertig(cs,tf){ const cut=stichtag(); return cs.filter(c=>c.t+SEC[tf]<=cut); }
+
+function gapsOf(cs0,tf){
+  const cs=fertig(cs0,tf), s=SEC[tf], out=[];
   for(let m=1;m<cs.length-1;m++){
     const a=cs[m-1], b=cs[m+1];
     if(b.l>a.h) out.push({tf,dir:1,lo:a.h,hi:b.l,t:a.t,known:b.t+s});
@@ -168,7 +180,7 @@ function trendOf(cs){
 
 // Auswahl nach den Regeln: Richtung, gueltige 1H/4H-FVGs, und ob eine davon gehalten wurde
 function setup(m){
-  const tr=m.trend&&m.trend!=="none"?m.trend:trendOf(candles(m,"H1"));
+  const tr=m.trend&&m.trend!=="none"?m.trend:trendOf(fertig(candles(m,"H1"),"H1"));
   const d=tr==="long"?1:tr==="short"?-1:0;
   const hoch=[];
   if(d) for(const tf of ["H1","4H"]) for(const z of gapsOf(candles(m,tf),tf)) if(gueltig(z)&&z.dir===d) hoch.push(z);
@@ -211,7 +223,7 @@ function renderMarkets(){
   $("mk").innerHTML=DATA.markets.map(m=>{
     const c5=candles(m,"M5"), h1=candles(m,"H1");
     const last=c5.length?c5[c5.length-1].c:(h1.length?h1[h1.length-1].c:null);
-    const tr=m.trend&&m.trend!=="none"?m.trend:trendOf(h1);
+    const tr=m.trend&&m.trend!=="none"?m.trend:trendOf(fertig(h1,"H1"));
     return `<button class="mc ${m.key===ST.sel?"sel":""}" data-k="${esc(m.key)}"><div class="n">${esc(m.name||m.key)}</div><div class="p">${last!=null?fmtP(last):"–"}</div><span class="badge ${trName(tr)}">H1 ${trName(tr)}</span></button>`;
   }).join("");
 }
@@ -271,15 +283,17 @@ function draw(){
   const sichtbar=zonen.filter(z=>z.known<=t1&&(z.end||t1)>=t0);
   const labelOk=new Set();
   for(const tf of TFS) sichtbar.filter(z=>z.tf===tf).slice(-3).forEach(z=>labelOk.add(z));
+  HITS=[];
   for(const z of sichtbar){
     const x1=X(Math.max(z.t,t0)), x2=X(Math.min(z.end||t1,t1)), y1=Y(z.hi), y2=Y(z.lo);
-    const w=Math.max(2,x2-x1);
+    const w=Math.max(2,x2-x1), an=PICK.some(p=>zkey(p)===zkey(z));
+    HITS.push({x1,x2:x1+w,y1:Math.min(y1,y2),y2:Math.max(y1,y2),z});
     g.fillStyle=z.dir>0?"rgba(34,197,94,0.13)":"rgba(244,63,94,0.13)";
     g.fillRect(x1,y1,w,y2-y1);
-    g.strokeStyle=COL[z.tf]; g.lineWidth=1;
+    g.strokeStyle=an?"#ffffff":COL[z.tf]; g.lineWidth=an?3:1;
     g.setLineDash(z.tf==="H1"||z.tf==="4H"?[]:[4,3]);
     g.strokeRect(x1,y1,w,y2-y1);
-    g.setLineDash([]);
+    g.setLineDash([]); g.lineWidth=1;
     if(labelOk.has(z)){
       g.fillStyle=COL[z.tf]; g.font="10px sans-serif";
       g.fillText(`${z.tf} ${z.dir>0?"▲":"▼"} ${z.st}`,x1+3,Math.min(y1,y2)+11);
@@ -325,7 +339,7 @@ function draw(){
   g.fillStyle="#8792a7"; g.font="10px sans-serif";
   for(let i=0;i<=4;i++){ const p=lo+(hi-lo)*i/4; g.fillText(fmtP(p),W-padR+4,Y(p)+3); }
 
-  $("info").innerHTML=`Kerzen ${ST.ctf}: ${tmS(cs[0].t)} bis ${tmS(cs[cs.length-1].t)} · ${ST.n} von ${full.length} sichtbar · gültige FVGs im Bild: ${sichtbar.length}${ST.ctf==="M5"&&s.d?" · S/D nur in Trendrichtung":""}`;
+  $("info").innerHTML=`Kerzen ${ST.ctf}: ${tmS(cs[0].t)} bis ${tmS(cs[cs.length-1].t)} · ${ST.n} von ${full.length} sichtbar · gültige FVGs im Bild: ${sichtbar.length}${ST.ctf==="M5"&&s.d?" · S/D nur in Trendrichtung":""} · FVG nur aus fertigen Kerzen (Stand ${tmS(stichtag())})`;
 }
 
 function renderSteps(){
@@ -340,8 +354,9 @@ function renderList(){
   if(!s.d){ $("list").innerHTML='<div class="info">Heute kein Setup (H1-Trend neutral).</div>'; return; }
   let rows=s.hoch.concat(tieferZonen(m,s));
   rows.sort((a,b)=>TFS.indexOf(a.tf)-TFS.indexOf(b.tf)||b.t-a.t);
+  LISTE=rows;
   const cls=st=>st==="gehalten"?"g":"m";
-  $("list").innerHTML=rows.length?`<table class="tbl"><tr><th>Zeit</th><th>TF</th><th>Richtung</th><th>Zone</th><th>Status</th></tr>${rows.map(z=>`<tr><td>${tmS(z.t)}</td><td>${z.tf}</td><td>${z.dir>0?"bullisch":"bärisch"}</td><td>${fmtP(z.lo)} – ${fmtP(z.hi)}</td><td class="${cls(z.st)}">${z.st}</td></tr>`).join("")}</table><div class="info">Nur gültige FVGs in Trendrichtung. Gebrochene und verfallene sind ausgeblendet. 5M/15M erscheinen nur nach einer gehaltenen 1H/4H-FVG.</div>`:`<div class="info">Keine gültige FVG in Trendrichtung.</div>`;
+  $("list").innerHTML=rows.length?`<table class="tbl"><tr><th>Zeit</th><th>TF</th><th>Richtung</th><th>Zone</th><th>Status</th></tr>${rows.map((z,i)=>`<tr class="pr" data-i="${i}"><td>${tmS(z.t)}</td><td>${z.tf}</td><td>${z.dir>0?"bullisch":"bärisch"}</td><td>${fmtP(z.lo)} – ${fmtP(z.hi)}</td><td class="${cls(z.st)}">${z.st}</td></tr>`).join("")}</table><div class="info">Nur gültige FVGs in Trendrichtung. Gebrochene und verfallene sind ausgeblendet. 5M/15M erscheinen nur nach einer gehaltenen 1H/4H-FVG.</div>`:`<div class="info">Keine gültige FVG in Trendrichtung.</div>`;
 }
 
 function renderBT(){
@@ -375,7 +390,32 @@ function renderBT(){
   el.innerHTML=h;
 }
 
-function renderAll(){ renderMarkets(); renderBanner(); renderTF(); renderSteps(); renderList(); renderBT(); draw(); }
+// Eindeutiger Schluessel einer FVG (Zeitrahmen, Richtung, bekannt ab, Unterkante)
+const zkey=z=>`${z.tf}|${z.dir}|${z.known}|${z.lo}`;
+
+// Antippen im Chart: die getroffenen FVGs (kleinste zuerst, hoechstens drei) werden ausgewaehlt
+function tippen(e){
+  const r=cvEl.getBoundingClientRect(), px=e.clientX-r.left, py=e.clientY-r.top;
+  const treffer=HITS.filter(h=>px>=h.x1-4&&px<=h.x2+4&&py>=h.y1-4&&py<=h.y2+4).sort((a,b)=>(a.y2-a.y1)-(b.y2-b.y1));
+  PICK=treffer.slice(0,3).map(h=>h.z);
+  draw(); zeigeAuswahl();
+}
+
+// Bereich, Bildung und Status der ausgewaehlten FVG(s)
+function zeigeAuswahl(){
+  const el=$("pick"); if(!el) return;
+  if(!PICK.length){ el.innerHTML='<div class="info">Tippe auf eine FVG im Chart oder in der Liste: dann siehst du Bereich, Bildung und Status.</div>'; return; }
+  el.innerHTML=PICK.map(z=>{
+    const st=z.st==="gehalten"?"g":z.st==="gebrochen"?"r":"m";
+    const ende=z.end?`Gebrochen am ${tmS(z.end)}`:`Noch nicht gebrochen · verfällt nach 72 Std. (${tmS(z.known+ZONE_AGE)})`;
+    return `<div class="pbox"><b>${z.tf}-FVG ${z.dir>0?"bullisch (Long)":"bärisch (Short)"}</b> · <span class="${st}">${z.st}</span>
+      <div>Zone von <b>${fmtP(z.lo)}</b> bis <b>${fmtP(z.hi)}</b> · Höhe ${+((z.hi-z.lo).toPrecision(3))}</div>
+      <div class="sm">Gebildet ab Kerze ${tmS(z.t)}, bekannt ab ${tmS(z.known)} (Rom)</div>
+      <div class="sm">${ende}</div></div>`;
+  }).join("");
+}
+
+function renderAll(){ PICK=[]; renderMarkets(); renderBanner(); renderTF(); renderSteps(); renderList(); renderBT(); draw(); zeigeAuswahl(); }
 
 async function getJSON(raw,local){
   try{ const r=await fetch(raw+"?"+Date.now(),{cache:"no-store"}); if(!r.ok) throw new Error("raw"); return await r.json(); }
@@ -399,12 +439,12 @@ $("zout").onclick=()=>zoomBy(1.25);
 $("zall").onclick=()=>{ ST.n=maxN(); ST.off=0; draw(); };
 const cvEl=$("cv");
 cvEl.addEventListener("wheel",e=>{ e.preventDefault(); zoomBy(e.deltaY>0?1.15:0.87); },{passive:false});
-const ptrs=new Map(); let drag=null, pinch=null;
+const ptrs=new Map(); let drag=null, pinch=null, tap=null;
 cvEl.addEventListener("pointerdown",e=>{
   cvEl.setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId,{x:e.clientX});
-  if(ptrs.size===1) drag={x:e.clientX,off:ST.off};
-  if(ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch={d:Math.abs(a.x-b.x)||1,n:ST.n}; drag=null; }
+  if(ptrs.size===1){ drag={x:e.clientX,off:ST.off}; tap={x:e.clientX,y:e.clientY,t:Date.now()}; }
+  if(ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch={d:Math.abs(a.x-b.x)||1,n:ST.n}; drag=null; tap=null; }
 });
 cvEl.addEventListener("pointermove",e=>{
   if(!ptrs.has(e.pointerId)) return;
@@ -422,12 +462,17 @@ const endPtr=e=>{
   if(ptrs.size===0){ drag=null; pinch=null; }
   else if(ptrs.size===1){ const p=[...ptrs.values()][0]; drag={x:p.x,off:ST.off}; pinch=null; }
 };
-cvEl.addEventListener("pointerup",endPtr);
-cvEl.addEventListener("pointercancel",endPtr);
+cvEl.addEventListener("pointerup",e=>{
+  // kurzes Tippen ohne Verschieben = FVG auswaehlen
+  if(tap&&ptrs.size===1&&Math.abs(e.clientX-tap.x)<6&&Math.abs(e.clientY-tap.y)<6&&Date.now()-tap.t<600) tippen(e);
+  tap=null; endPtr(e);
+});
+cvEl.addEventListener("pointercancel",e=>{ tap=null; endPtr(e); });
 
 $("mk").onclick=e=>{ const b=e.target.closest(".mc"); if(b){ ST.sel=b.dataset.k; ST.off=0; ST.n=NVIS[ST.ctf]; renderAll(); } };
 $("ctf").onclick=e=>{ const b=e.target.closest(".btn"); if(b){ ST.ctf=b.dataset.tf; ST.n=NVIS[ST.ctf]; ST.off=0; renderAll(); } };
 $("gtf").onchange=e=>{ const c=e.target; if(c.dataset.g){ ST.gtf[c.dataset.g]=c.checked; draw(); renderList(); } };
+$("list").onclick=e=>{ const tr=e.target.closest("tr[data-i]"); if(!tr) return; PICK=[LISTE[+tr.dataset.i]]; draw(); zeigeAuswahl(); cvEl.scrollIntoView({behavior:"smooth",block:"center"}); };
 $("tLiq").onchange=e=>{ ST.liq=e.target.checked; draw(); };
 $("tSw").onchange=e=>{ ST.sw=e.target.checked; draw(); };
 $("tDi").onchange=e=>{ ST.di=e.target.checked; draw(); };
