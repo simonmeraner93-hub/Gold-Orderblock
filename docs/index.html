@@ -619,7 +619,10 @@ function draw(){
   const maxZoneH=3*(rgs[Math.floor(rgs.length/2)]||0);
   // alle gueltigen Tagesorderbloecke (seit Tagesbeginn, dazu die Zonen der Vortage) im Chart, wie bei TraderJe
   // ungueltige Zonen erscheinen nur in der Liste unter "Abgeschlossen", nicht im Chart
-  const solid=dedupeAlike(pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(b.hi-b.lo)<=maxZoneH&&!zuviel(b)&&b.status!=="ungueltig"),cs,lo,hi,0));
+  // 1H: grosse Zonen werden gezeigt (wie auf dem TraderJe-Foto), und keine gueltige wird von einer aelteren verdeckt weggelassen;
+  // M5/M15 bleiben bei der Groessengrenze und ohne Doppelte
+  const sichtbar=pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(frame==="H1"||(b.hi-b.lo)<=maxZoneH)&&!zuviel(b)&&b.status!=="ungueltig"),cs,lo,hi,0);
+  const solid=frame==="H1"?sichtbar:dedupeAlike(sichtbar);
   solid.forEach(b=>{
     zoneBox(b,cs,cw,W,padR,y,cl,null,false);
   });
