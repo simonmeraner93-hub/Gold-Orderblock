@@ -628,8 +628,7 @@ function draw(){
   });
   // nur Anzeige (wie TraderJe): M5-Orderblock mit Kerzen zwischen Block und Impuls. Kein Einstieg, keine Meldung, keine Statistik. Klick zeigt nur die Info.
   if($("nah").checked&&frame==="M5"){
-    // Impuls-Zonen (ohne Strukturbruch): hoechstens 3 im Chart, die dem Kurs am naechsten liegen
-    let impulse=0;
+    // Impuls-Zonen (ohne Strukturbruch): alle im gezeigten Ausschnitt (wie beim 1H-Chart), nicht nur die 3 nahe am Kurs
     const anz=pickZones((fr.anzeige||[]).filter(b=>(b.hi-b.lo)<=maxZoneH),cs,lo,hi,0);
     // Keine Box in einer anderen: Eine gestrichelte Zone wird nicht gezeichnet, wenn sie in einer gezeichneten
     // Zone liegt, eine gezeichnete Zone in ihr liegt oder sie in einer groesseren gestrichelten Zone steckt.
@@ -639,7 +638,6 @@ function draw(){
     const verdeckt=(z,i)=>solid.some(o=>innen(z,o)||innen(o,z)||uebec(z,o))
       ||anz.some((o,j)=>j!==i&&innen(z,o)&&(o.hi-o.lo>z.hi-z.lo||(o.hi-o.lo===z.hi-z.lo&&j<i)));
     anz.filter((z,i)=>!verdeckt(z,i)).forEach(b=>{
-      if(b.art==="impuls"){if(impulse>=3)return;impulse++;}
       zoneBox(b,cs,cw,W,padR,y,cl,null,true,b.art==="impuls"?"Impuls, nur Anzeige":"nur Anzeige");
     });
   }
