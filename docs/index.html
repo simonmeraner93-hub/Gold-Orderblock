@@ -160,6 +160,10 @@ details.card[open]>summary::before{content:"▾ "}
 
 <script>
 let DATA=null,frame="M5",cur="gold",NC={M5:60,H1:60,M15:60,D:60};
+// Testtrade-Linien (Einstieg, Stop, Ziel) im Chart. Auf false setzen, um sie auszublenden. Nur Anzeige: Liste, Meldungen und Statistik bleiben gleich.
+const TESTTRADE_IM_CHART=true;
+// Rote (Short) Zonen werden im Chart nicht gezeichnet, wenn sie hoeher sind als dieser Faktor mal die typische Kerze im Ausschnitt. Nur Anzeige.
+const ROT_MAX_FAKTOR=1.5;
 let SEL=null,HITS=[];   // SEL = gewählte Zone ({k, tf}), HITS = Klickflächen der gezeichneten Zonen
 let POS={M5:null,H1:null,M15:null,D:null}; // POS = Zeit der linken Kerze im Ausschnitt (null = ganz rechts, neueste Kerze)
 let labelsDrawn=[];
@@ -614,14 +618,16 @@ function draw(){
   // alle Zonen, die in diesem Ausschnitt schon existierten: gültige bis zum Rand, ungültige bis zu ihrer Bruchkerze
   labelsDrawn=[];
   const fr=m.frames[frame];
-  // sehr grosse Zonen (mehr als 3x die typische Kerzengroesse im Ausschnitt) nur im Chart ausblenden; Meldungen und Statistik bleiben
+  // zu grosse Zonen nur im Chart ausblenden; Meldungen und Statistik bleiben.
+  // Rot (Short): hoeher als ROT_MAX_FAKTOR x typische Kerze. Gruen (Long): hoeher als 3x; 1H-Long ohne Grenze (wie auf dem TraderJe-Foto)
   const rgs=cs.map(c=>c.h-c.l).sort((a,b)=>a-b);
-  const maxZoneH=3*(rgs[Math.floor(rgs.length/2)]||0);
+  const typKerze=rgs[Math.floor(rgs.length/2)]||0;
+  const zuGross=b=>{const h=b.hi-b.lo;if(b.kind==="short")return h>ROT_MAX_FAKTOR*typKerze;if(frame==="H1")return false;return h>3*typKerze;};
   // alle gueltigen Tagesorderbloecke (seit Tagesbeginn, dazu die Zonen der Vortage) im Chart, wie bei TraderJe
   // ungueltige Zonen erscheinen nur in der Liste unter "Abgeschlossen", nicht im Chart
   // 1H: grosse Zonen werden gezeigt (wie auf dem TraderJe-Foto), und keine gueltige wird von einer aelteren verdeckt weggelassen;
   // M5/M15 bleiben bei der Groessengrenze und ohne Doppelte
-  const sichtbar=pickZones(fr.blocks.concat(fr.day||[]).filter(b=>(frame==="H1"||(b.hi-b.lo)<=maxZoneH)&&!zuviel(b)&&b.status!=="ungueltig"),cs,lo,hi,0);
+  const sichtbar=pickZones(fr.blocks.concat(fr.day||[]).filter(b=>!zuGross(b)&&!zuviel(b)&&b.status!=="ungueltig"),cs,lo,hi,0);
   const solid=frame==="H1"?sichtbar:dedupeAlike(sichtbar);
   solid.forEach(b=>{
     zoneBox(b,cs,cw,W,padR,y,cl,null,false);
@@ -629,7 +635,7 @@ function draw(){
   // nur Anzeige (wie TraderJe): M5-Orderblock mit Kerzen zwischen Block und Impuls. Kein Einstieg, keine Meldung, keine Statistik. Klick zeigt nur die Info.
   if($("nah").checked&&frame==="M5"){
     // Impuls-Zonen (ohne Strukturbruch): alle im gezeigten Ausschnitt (wie beim 1H-Chart), nicht nur die 3 nahe am Kurs
-    const anz=pickZones((fr.anzeige||[]).filter(b=>(b.hi-b.lo)<=maxZoneH),cs,lo,hi,0);
+    const anz=pickZones((fr.anzeige||[]).filter(b=>!zuGross(b)),cs,lo,hi,0);
     // Keine Box in einer anderen: Eine gestrichelte Zone wird nicht gezeichnet, wenn sie in einer gezeichneten
     // Zone liegt, eine gezeichnete Zone in ihr liegt oder sie in einer groesseren gestrichelten Zone steckt.
     const innen=(z,o)=>o.lo<=z.lo&&z.hi<=o.hi;
@@ -719,8 +725,8 @@ function draw(){
   }
 
   const inR=p=>p>=lo&&p<=hi;
-  // nur die 2 neuesten Testtrades mit Einstieg im sichtbaren Bild, sonst wird es unübersichtlich
-  tradesFor(m,frame,(fr.day||fr.blocks).filter(b=>!b.hist)).filter(x=>num(x.t.ejT)&&x.t.ejT>=cs[0].t&&x.t.ejT<=cs[cs.length-1].t).sort((p,q)=>q.t.ejT-p.t.ejT).slice(0,2).forEach(({b,t})=>{
+  // nur die 2 neuesten Testtrades mit Einstieg im sichtbaren Bild (nur wenn TESTTRADE_IM_CHART an ist)
+  if(TESTTRADE_IM_CHART)tradesFor(m,frame,(fr.day||fr.blocks).filter(b=>!b.hist)).filter(x=>num(x.t.ejT)&&x.t.ejT>=cs[0].t&&x.t.ejT<=cs[cs.length-1].t).sort((p,q)=>q.t.ejT-p.t.ejT).slice(0,2).forEach(({b,t})=>{
     if(!(t.s==="ziel"||t.s==="stop"||t.s==="offen"))return;
     if(t.ejT<cs[0].t)return; // Einstieg liegt vor dem sichtbaren Ausschnitt: nicht einzeichnen (steht weiter in der Liste)
     const vi=cs.findIndex(c=>c.t>=t.ejT);
