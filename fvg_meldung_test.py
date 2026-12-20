@@ -161,5 +161,51 @@ with tempfile.TemporaryDirectory() as d:
         inhalt = json.load(f)
     check("Stand-Datei enthaelt nur die Zonen", inhalt == {"zonen": {K: "offen"}})
 
+# 5 FVG-SETUP (1H-Regel). 5M-Kerzen nach den 720 flachen: Beruehrung der Zone (Tief 132,5), Sweep (Tief 127,5,
+# Schluss 133), Displacement (Schluss 139,5, neue FVG 133,5 bis 134), Einstieg als Limit bei 134 gefuellt.
+SETUP_PFAD = [
+    (137, 138, 135, 136), (137, 138, 135, 136),      # Zone wird noch nicht beruehrt
+    (136, 136, 132.5, 134), (134, 135, 133.5, 135),  # Beruehrung
+    (133, 133.5, 127.5, 133),                        # Sweep
+    (133.5, 140, 133.2, 139.5),                      # Displacement
+    (139.5, 145, 134, 144),                          # Kerze mit Gap nach oben
+    (144, 145, 133.8, 134.5),                        # Fuellung des Limits bei 134
+]
+M5S = kerzen(FLACH + SETUP_PFAD, T0, 300)
+FILL = int(M5S["t"][727])                            # Zeit der Fuellungskerze
+
+
+def setups(M5x, trend, jetzt):
+    return M.setups_jetzt(M5x, H1, "gold", "Gold", trend, jetzt=jetzt)
+
+
+S = setups(M5S, 1, FILL + 301)
+check("ein FVG-Setup gefunden", len(S) == 1)
+check("Setup: Einstieg 134, Stop 127,5, Ziel 1R 140,5",
+      len(S) == 1 and abs(S[0]["entry"] - 134) < 1e-6 and abs(S[0]["stop"] - 127.5) < 1e-6
+      and abs(S[0]["ziel"] - 140.5) < 1e-6)
+check("Setup: Zeit ist die Fuellungskerze", len(S) == 1 and S[0]["t_fill"] == FILL)
+check("Setup nur bei Trend long, nicht bei neutral oder short",
+      setups(M5S, 0, FILL + 301) == [] and setups(M5S, -1, FILL + 301) == [])
+check("kein Setup, solange der Einstieg nicht gefuellt ist", setups(M5S, 1, FILL + 299) == [])
+S_kurz = M.setups_jetzt(F.flip(M5S, -1), F.flip(H1, -1), "gold", "Gold", -1, jetzt=FILL + 301)
+check("gespiegelt (Short): Einstieg -134, Stop -127,5, Ziel -140,5",
+      len(S_kurz) == 1 and abs(S_kurz[0]["entry"] + 134) < 1e-6 and abs(S_kurz[0]["stop"] + 127.5) < 1e-6
+      and abs(S_kurz[0]["ziel"] + 140.5) < 1e-6)
+
+m0, neu0 = M.setup_meldungen(None, S, jetzt=FILL + 301)
+check("erster Lauf sendet keine Setups, speichert aber den Stand", m0 == [] and len(neu0) == 1)
+m1, _ = M.setup_meldungen({}, S, jetzt=FILL + 301)
+check("neues Setup: genau eine Meldung", len(m1) == 1)
+check("Setup-Meldung ist klar als FVG-SETUP erkennbar, ohne OB-Kennzeichen",
+      len(m1) == 1 and m1[0].startswith("🔷 FVG-SETUP 1H") and "Kein Orderblock" in m1[0]
+      and "EINSTIEG" not in m1[0] and "🚨" not in m1[0] and "🟢" not in m1[0] and "🔴" not in m1[0])
+check("Setup-Meldung nennt Einstieg, Stop und Ziel 1R",
+      len(m1) == 1 and "Einstieg: 134.00" in m1[0] and "Stop: 127.50" in m1[0] and "Ziel 1R: 140.50" in m1[0])
+m2, _ = M.setup_meldungen({S[0]["key"]: FILL}, S, jetzt=FILL + 301)
+check("dasselbe Setup wird nicht noch einmal gemeldet", m2 == [])
+m3, _ = M.setup_meldungen({}, S, jetzt=FILL + 3 * 3600)
+check("Setup, dessen Einstieg mehr als 2 Stunden zurueckliegt: keine Meldung", m3 == [])
+
 print("ALLE TESTS OK" if FEHLER == 0 else f"{FEHLER} TEST(S) FEHLGESCHLAGEN")
 sys.exit(1 if FEHLER else 0)
