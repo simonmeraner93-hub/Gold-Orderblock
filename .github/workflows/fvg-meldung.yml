@@ -1,0 +1,39 @@
+name: FVG-Meldungen
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/15 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fvg-meldung
+  cancel-in-progress: false
+
+jobs:
+  melden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests
+      - name: FVG-Zonen pruefen und melden
+        run: python fvg_meldung.py
+        env:
+          CAPITAL_API_KEY: ${{ secrets.CAPITAL_API_KEY }}
+          CAPITAL_IDENTIFIER: ${{ secrets.CAPITAL_IDENTIFIER }}
+          CAPITAL_PASSWORD: ${{ secrets.CAPITAL_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: Stand speichern
+        run: |
+          git config user.name "orderblock-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add docs/fvg_meldungen.json docs/fvg_setups.json
+          git diff --staged --quiet || git commit -m "fvg meldungen stand"
+          for i in 1 2 3; do git pull --rebase && git push && break || sleep 5; done
