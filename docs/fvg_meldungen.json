@@ -3,12 +3,19 @@
   "gold|4H|-1|1797883200": "offen",
   "gold|H1|-1|1797825600": "gebrochen",
   "gold|H1|-1|1797843600": "offen",
+  "gold|H1|-1|1797919200": "gehalten",
   "gold|H1|1|1797814800": "gebrochen",
+  "gold|H1|1|1797897600": "gebrochen",
   "us100|4H|-1|1797883200": "gehalten",
-  "us100|4H|1|1797825600": "gehalten",
+  "us100|4H|1|1797825600": "gebrochen",
   "us100|4H|1|1797840000": "gebrochen",
-  "us100|H1|-1|1797868800": "gehalten",
+  "us100|H1|-1|1797868800": "gebrochen",
+  "us100|H1|-1|1797915600": "offen",
+  "us100|H1|-1|1797919200": "offen",
+  "us100|H1|-1|1797926400": "offen",
+  "us100|H1|-1|1797930000": "gehalten",
   "us100|H1|1|1797825600": "gebrochen",
-  "us100|H1|1|1797829200": "gebrochen"
+  "us100|H1|1|1797829200": "gebrochen",
+  "us100|H1|1|1797890400": "gebrochen"
  }
 }
