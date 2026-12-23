@@ -28,6 +28,9 @@ REGELN (Long; Short spiegelbildlich)
     Basis       nur das HA-Signal
     Trend       wie Basis, aber Long nur bei EMA20 ueber EMA50, Short nur bei EMA20 unter EMA50
                 (EMA auf echten Schlusskursen desselben Zeitrahmens)
+    Bot-Trend   wie Basis, aber nur in Richtung des H1-Trends wie get_trend() im Bot:
+                long = H1-EMA20 ueber EMA50 und H1-Schluss ueber EMA50, short umgekehrt, sonst kein Trade.
+                Bei M5 zaehlt die letzte H1-Kerze, die vor dem Start der M5-Kerze abgeschlossen war.
   Ein Trade gleichzeitig je Markt, Zeitrahmen, Variante und Ausstiegsart.
 
 AUSWERTUNG
@@ -60,7 +63,7 @@ SIG_N = 3                                # Anzahl HA-Kerzen fuer das Signal
 MAX_RISK_ATR = 3.0
 ATR_N = 14
 EMA_SCHNELL, EMA_LANGSAM = 20, 50
-VARIANTEN = ("Basis", "Trend")
+VARIANTEN = ("Basis", "Trend", "Bot-Trend")
 AUSSTIEGE = ("R1", "R2", "R3", "FARBE")
 ZUFALL_RUNS = 200
 ZUFALL_SEED = 42
@@ -164,6 +167,26 @@ def atr(h, l, c, n=ATR_N):
 
 def ema(x, n):
     return pd.Series(x).ewm(span=n, adjust=False).mean().to_numpy()
+
+
+def bot_trend(c):
+    """Trend wie get_trend() im Bot: EMA20 ueber EMA50 und Schluss ueber EMA50 = long, umgekehrt = short.
+    Auf H1-Schlusskursen. +1 long, -1 short, 0 neutral. Nur vergangene Kerzen (kausal)."""
+    e_s, e_l = ema(c, EMA_SCHNELL), ema(c, EMA_LANGSAM)
+    warm = np.arange(len(c)) >= EMA_LANGSAM
+    tr = np.zeros(len(c), dtype=int)
+    tr[warm & (e_s > e_l) & (c > e_l)] = 1
+    tr[warm & (e_s < e_l) & (c < e_l)] = -1
+    return tr
+
+
+def erlaubt_aus_h1(t_ziel, t_h1, trend_h1, dauer_h1=3600):
+    """Pro Zielkerze der H1-Trend der letzten H1-Kerze, die vor dem Start der Zielkerze abgeschlossen war.
+    Konservativ: H1-Kerze m zaehlt erst, wenn t_h1[m] + 3600 <= Start der Zielkerze. So gibt es keinen
+    Blick in die Zukunft, egal ob die API den Kerzen-Start oder das Kerzen-Ende als Zeit liefert."""
+    m = np.searchsorted(t_h1 + dauer_h1, t_ziel, side="right") - 1
+    tr = np.where(m >= 0, trend_h1[np.clip(m, 0, None)], 0)
+    return {1: tr == 1, -1: tr == -1}
 
 
 def signal_idx(ho, hh, hl, hc, sign):
@@ -278,7 +301,8 @@ def zusammen(trades):
             "avgR": avg, "sumR": float(rs.sum()), "grenze_punkte": avg / inv}
 
 
-def analyse_tf(F, tf):
+def analyse_tf(F, tf, h1=None):
+    """F: Kerzen des Zeitrahmens tf. h1: H1-Kerzen desselben Marktes (fuer die Variante Bot-Trend)."""
     o, h, l, c = F["o"], F["h"], F["l"], F["c"]
     n = len(c)
     ho, hh, hl, hc = heikin_ashi(o, h, l, c)
@@ -286,17 +310,24 @@ def analyse_tf(F, tf):
     e_s, e_l = ema(c, EMA_SCHNELL), ema(c, EMA_LANGSAM)
     warm = np.arange(n) >= EMA_LANGSAM
     erlaubt = {1: warm & (e_s > e_l), -1: warm & (e_s < e_l)}
+    if h1 is None:
+        bot = {1: np.zeros(n, bool), -1: np.zeros(n, bool)}
+    else:
+        bot = erlaubt_aus_h1(F["t"], h1["t"], bot_trend(h1["c"]))
+    filter_je = {"Basis": None, "Trend": erlaubt, "Bot-Trend": bot}
     kand = kandidaten(ho, hh, hl, hc)
     split = int(n * 2 / 3)
 
     res = {}
     for var in VARIANTEN:
-        filt = None if var == "Basis" else erlaubt
+        filt = filter_je[var]
         res[var] = {}
         for ex in AUSSTIEGE:
             tr = run_trades(kand, h, l, c, ho, hc, at, filt, tf, ex)
             res[var][ex] = {
                 "gesamt": zusammen(tr),
+                "lang": zusammen([x for x in tr if x["sign"] == 1]),
+                "kurz": zusammen([x for x in tr if x["sign"] == -1]),
                 "entwicklung": zusammen([x for x in tr if x["k"] < split]),
                 "kontrolle": zusammen([x for x in tr if x["k"] >= split]),
             }
@@ -331,7 +362,7 @@ def analyse(daten):
         ergebnis[key] = {"name": name, "zeitrahmen": {}}
         for tf in ZEITRAHMEN:
             if tf in daten[key]:
-                ergebnis[key]["zeitrahmen"][tf] = analyse_tf(daten[key][tf], tf)
+                ergebnis[key]["zeitrahmen"][tf] = analyse_tf(daten[key][tf], tf, daten[key].get("H1"))
     return ergebnis
 
 
@@ -378,9 +409,12 @@ def bericht(ergebnis, zeitraum):
                     dv, kt = e["entwicklung"], e["kontrolle"]
                     dv_s = f"Entw. {de(dv['avgR'], 2, True)} (n={dv['n']})" if dv["n"] else "Entw. -"
                     kt_s = f"Kontr. {de(kt['avgR'], 2, True)} (n={kt['n']})" if kt["n"] else "Kontr. -"
+                    lg, kz = e["lang"], e["kurz"]
+                    lg_s = f"Long {de(lg['avgR'], 2, True)} (n={lg['n']})" if lg["n"] else "Long -"
+                    kz_s = f"Short {de(kz['avgR'], 2, True)} (n={kz['n']})" if kz["n"] else "Short -"
                     z.append(f"{var} {ex}: n={g['n']}, Trefferq. {pct(g['trefferquote'])} "
                              f"(95 %: {pct(lo)} bis {pct(hi)}), Ø R {de(g['avgR'], 2, True)}, "
-                             f"{dv_s}, {kt_s}, Kosten-Grenze: {grenze}")
+                             f"{dv_s}, {kt_s}, {lg_s}, {kz_s}, Kosten-Grenze: {grenze}")
     return "\n".join(z) + "\n"
 
 

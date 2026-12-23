@@ -190,6 +190,22 @@ with tempfile.TemporaryDirectory() as d:
     check("Lader Schluessel", "gold" in geladen and "M5" in geladen["gold"])
     check("Lader Werte", len(geladen["gold"]["M5"]["c"]) == 5 and nah(geladen["gold"]["M5"]["c"][0], 1.5))
 
+# 15b. Bot-Trend wie get_trend(): steigend -> long, fallend -> short, flach -> neutral
+steigend = np.linspace(100, 200, 200)
+check("Bot-Trend steigend", H.bot_trend(steigend)[-1] == 1)
+check("Bot-Trend fallend", H.bot_trend(steigend[::-1].copy())[-1] == -1)
+check("Bot-Trend flach neutral", H.bot_trend(np.full(200, 100.0))[-1] == 0)
+zz = zufallsdaten(600, 6)[3]
+check("Bot-Trend kausal", np.array_equal(H.bot_trend(zz)[:300], H.bot_trend(zz[:300])))
+
+# 15c. H1 -> M5 Zuordnung (konservativ): H1-Kerze 0 zaehlt ab t=3600, Kerze 1 ab 7200, Kerze 2 ab 10800
+t_h1 = np.array([0, 3600, 7200], dtype=np.int64)
+tr_h1 = np.array([1, -1, 1])
+ziel = np.array([0, 3599, 3600, 7199, 7200, 10800], dtype=np.int64)
+er = H.erlaubt_aus_h1(ziel, t_h1, tr_h1)
+check("Zuordnung long", list(er[1]) == [False, False, True, True, False, True], f"{list(er[1])}")
+check("Zuordnung short", list(er[-1]) == [False, False, False, False, True, False], f"{list(er[-1])}")
+
 # 16. Durchlauf mit Zufallsdaten: alle Varianten, Ausstiege und Bericht ohne Fehler
 H.ZUFALL_RUNS = 5
 daten = {"gold": {"H1": dict(zip(("o", "h", "l", "c"), zufallsdaten(900, 4))),
