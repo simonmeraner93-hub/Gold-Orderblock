@@ -213,6 +213,18 @@ er = H.erlaubt_aus_h1(ziel, t_h1, tr_h1)
 check("Zuordnung long", list(er[1]) == [False, False, True, True, False, True], f"{list(er[1])}")
 check("Zuordnung short", list(er[-1]) == [False, False, False, False, True, False], f"{list(er[-1])}")
 
+# 15d. Zufall in Bot-Trend-Richtung: ohne Trend keine Einstiege, mit Trend Einstiege nur in Trendrichtung
+o, h, l, c = zufallsdaten(400, 7)
+ho, hh, hl, hc = H.heikin_ashi(o, h, l, c)
+at = H.atr(h, l, c)
+keiner = H.zufall_bot(400, h, l, c, ho, hc, at, np.zeros(400, dtype=int), 30, "M5", "R2", np.random.default_rng(1))
+check("Zufall ohne Trend leer", keiner.size == 0, f"{keiner.size}")
+alle_lang = H.zufall_bot(400, h, l, c, ho, hc, at, np.ones(400, dtype=int), 30, "M5", "R2", np.random.default_rng(1))
+check("Zufall mit Trend Ergebnisse", alle_lang.size > 0, f"{alle_lang.size}")
+check("Trend-Zuordnung Liste", list(H.trend_aus_h1(np.array([0, 3600, 7200], dtype=np.int64),
+                                                 np.array([0, 3600], dtype=np.int64),
+                                                 np.array([1, -1]))) == [0, 1, -1])
+
 # 16. Durchlauf mit Zufallsdaten: alle Varianten, Ausstiege und Bericht ohne Fehler
 H.ZUFALL_RUNS = 5
 daten = {"gold": {"H1": dict(zip(("o", "h", "l", "c"), zufallsdaten(900, 4))),

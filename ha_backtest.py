@@ -185,13 +185,32 @@ def bot_trend(c):
     return tr
 
 
-def erlaubt_aus_h1(t_ziel, t_h1, trend_h1, dauer_h1=3600):
-    """Pro Zielkerze der H1-Trend der letzten H1-Kerze, die vor dem Start der Zielkerze abgeschlossen war.
+def trend_aus_h1(t_ziel, t_h1, trend_h1, dauer_h1=3600):
+    """Pro Zielkerze der H1-Trend (+1, -1, 0) der letzten H1-Kerze, die vor dem Start der Zielkerze abgeschlossen war.
     Konservativ: H1-Kerze m zaehlt erst, wenn t_h1[m] + 3600 <= Start der Zielkerze. So gibt es keinen
     Blick in die Zukunft, egal ob die API den Kerzen-Start oder das Kerzen-Ende als Zeit liefert."""
     m = np.searchsorted(t_h1 + dauer_h1, t_ziel, side="right") - 1
-    tr = np.where(m >= 0, trend_h1[np.clip(m, 0, None)], 0)
+    return np.where(m >= 0, trend_h1[np.clip(m, 0, None)], 0)
+
+
+def erlaubt_aus_h1(t_ziel, t_h1, trend_h1, dauer_h1=3600):
+    tr = trend_aus_h1(t_ziel, t_h1, trend_h1, dauer_h1)
     return {1: tr == 1, -1: tr == -1}
+
+
+def zufall_bot(n, h, l, c, ho, hc, at, bot_tr, anz, tf, ausstieg, rng):
+    """Zufallseinstiege mit den gleichen Regeln wie Bot-Trend: zufaellige Kerze, Richtung = H1-Trend dort.
+    Gleiche Anzahl Einstiege wie die echten Bot-Trend-Signale. Liefert das Ø R je Lauf."""
+    werte = []
+    for _ in range(ZUFALL_RUNS):
+        ks = rng.integers(SIG_N - 1, n - 1, size=anz)
+        sg = bot_tr[ks]
+        ok = sg != 0
+        zk = sorted(zip(ks[ok].tolist(), sg[ok].tolist()))
+        tr = run_trades(zk, h, l, c, ho, hc, at, None, tf, ausstieg)
+        if tr:
+            werte.append(float(np.mean([x["R"] for x in tr])))
+    return np.array(werte)
 
 
 def signal_idx(ho, hh, hl, hc, sign, n_kerzen=SIG_N):
@@ -316,9 +335,10 @@ def analyse_tf(F, tf, h1=None):
     warm = np.arange(n) >= EMA_LANGSAM
     erlaubt = {1: warm & (e_s > e_l), -1: warm & (e_s < e_l)}
     if h1 is None:
-        bot = {1: np.zeros(n, bool), -1: np.zeros(n, bool)}
+        bot_tr = np.zeros(n, dtype=int)
     else:
-        bot = erlaubt_aus_h1(F["t"], h1["t"], bot_trend(h1["c"]))
+        bot_tr = trend_aus_h1(F["t"], h1["t"], bot_trend(h1["c"]))
+    bot = {1: bot_tr == 1, -1: bot_tr == -1}
     filter_je = {"Basis": None, "Trend": erlaubt, "Bot-Trend": bot, "Zwei-Kerzen": None}
     kand = kandidaten(ho, hh, hl, hc)
     kand_zwei = kandidaten(ho, hh, hl, hc, n_kerzen=SIG_ZWEI)
@@ -358,7 +378,24 @@ def analyse_tf(F, tf, h1=None):
         zufall = {"runs": len(werte), "median": float(np.median(arr)),
                   "p05": float(np.percentile(arr, 5)), "p95": float(np.percentile(arr, 95)),
                   "anteil_gleich_oder_besser": float(np.mean(arr >= real)), "ha_avgR": real}
-    return {"kerzen": int(n), "signale": int(anz), "varianten": res, "zufall": zufall}
+
+    # Zufallsvergleich fuer Bot-Trend: gleiche Anzahl wie die echten Bot-Trend-Signale, gleiche Regeln,
+    # nur der Einstieg ist zufaellig (Richtung = H1-Trend an dieser Kerze). Je Ausstieg getrennt.
+    anz_bot = sum(1 for k, s in kand if bot[s][k])
+    zufall_bot_ergebnis = {}
+    if anz_bot and n > SIG_N + 2:
+        rng_b = np.random.default_rng(ZUFALL_SEED)
+        for ex in AUSSTIEGE:
+            arr = zufall_bot(n, h, l, c, ho, hc, at, bot_tr, anz_bot, tf, ex, rng_b)
+            real_b = res["Bot-Trend"][ex]["gesamt"].get("avgR")
+            if arr.size and real_b is not None:
+                zufall_bot_ergebnis[ex] = {"runs": int(arr.size), "median": float(np.median(arr)),
+                                           "p05": float(np.percentile(arr, 5)),
+                                           "p95": float(np.percentile(arr, 95)),
+                                           "anteil_gleich_oder_besser": float(np.mean(arr >= real_b)),
+                                           "bot_avgR": real_b}
+    return {"kerzen": int(n), "signale": int(anz), "varianten": res, "zufall": zufall,
+            "zufall_bot": zufall_bot_ergebnis}
 
 
 def analyse(daten):
@@ -401,6 +438,15 @@ def bericht(ergebnis, zeitraum):
                 z.append(f"Zufall (Basis, 2R): Ø R Median {de(zf['median'], 2, True)} "
                          f"(90 %: {de(zf['p05'], 2, True)} bis {de(zf['p95'], 2, True)}). "
                          f"Anteil Zufallslaeufe mit gleichem oder besserem Ø R: {pct(zf['anteil_gleich_oder_besser'])}")
+            zb = t.get("zufall_bot") or {}
+            if zb:
+                teile = []
+                for ex in AUSSTIEGE:
+                    if ex in zb:
+                        x = zb[ex]
+                        teile.append(f"{ex}: Median {de(x['median'], 2, True)}, Anteil gleich/besser "
+                                     f"{pct(x['anteil_gleich_oder_besser'])} (Bot-Trend Ø R {de(x['bot_avgR'], 2, True)})")
+                z.append("Zufall in Bot-Trend-Richtung, gleiche Regeln: " + " · ".join(teile))
             for var in VARIANTEN:
                 for ex in AUSSTIEGE:
                     e = t["varianten"][var][ex]
