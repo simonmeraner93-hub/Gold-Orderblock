@@ -59,9 +59,14 @@ tr.pr:active td{background:var(--card2)}
 <body>
 <div class="wrap">
   <header>
-    <div><a class="back" href="index.html">&larr; Orderblock-Radar</a><h1>FVG-Radar</h1></div>
+    <div><h1>FVG-Radar</h1></div>
     <div id="upd">lädt …</div>
   </header>
+  <div class="row" id="topNav" style="margin-bottom:8px">
+    <a class="btn" href="index.html#ob" style="flex:1;text-align:center;text-decoration:none;color:var(--txt)">Orderblock</a>
+    <a class="btn on" href="fvg.html" style="flex:1;text-align:center;text-decoration:none;color:var(--txt)">FVG</a>
+    <a class="btn" href="index.html#ha" style="flex:1;text-align:center;text-decoration:none;color:var(--txt)">Heikin-Ashi</a>
+  </div>
   <p class="note">Nur Gold und Nasdaq. Gezeigt werden nur gültige FVGs (nicht gebrochen, nicht verfallen) in Richtung des H1-Trends. Es zählen nur fertige Kerzen: die laufende Stunde ändert nichts, bis sie vorbei ist. Keine Handelsempfehlung.</p>
 
   <div class="sec">Märkte</div>

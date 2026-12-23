@@ -106,14 +106,19 @@ details.card[open]>summary::before{content:"▾ "}
 <body>
 <div class="wrap">
   <header>
-    <h1>Orderblock Radar <a href="fvg.html" style="font-size:13px;font-weight:600;color:var(--acc);text-decoration:none;margin-left:6px">FVG →</a></h1>
+    <h1>Orderblock Radar</h1>
     <div id="upd">Lade…</div>
   </header>
 
-  <div class="row tabs" style="margin-top:12px">
+  <div class="row" id="topNav" style="margin-bottom:8px">
+    <button class="btn on" data-top="ob">Orderblock</button>
+    <a class="btn" href="fvg.html" style="flex:1;text-align:center;text-decoration:none;color:var(--txt)">FVG</a>
+    <button class="btn" data-top="ha">Heikin-Ashi</button>
+  </div>
+
+  <div class="row tabs">
     <button class="btn on" data-v="mk">Märkte</button>
     <button class="btn" data-v="st">Übersicht</button>
-    <button class="btn" data-v="ha">Heikin-Ashi</button>
   </div>
 
   <div id="vSt" hidden>
@@ -363,8 +368,28 @@ async function load(){
 // Gespeicherten Reiter und Zeitrahmen nach dem Neuladen wieder anzeigen
 function restoreView(){
   document.querySelectorAll("button[data-f]").forEach(b=>b.classList.toggle("on",b.dataset.f===frame));
-  if(UIV!=="mk"){const tb=document.querySelector('button[data-v="'+UIV+'"]');if(tb)tb.click();}
+  // Adresse mit #ha oder letzter Reiter „Heikin-Ashi“ öffnet den Heikin-Ashi-Reiter
+  if(location.hash==="#ha"||(!location.hash&&UIV==="ha")){setTop("ha");return;}
+  if(UIV==="st"){const tb=document.querySelector('.tabs button[data-v="st"]');if(tb)tb.click();}
 }
+// Oberste Reiter: Orderblock (mit Märkte/Übersicht) oder Heikin-Ashi
+function setTop(t){
+  document.querySelectorAll("#topNav button[data-top]").forEach(b=>b.classList.toggle("on",b.dataset.top===t));
+  const ha=t==="ha";
+  document.querySelector(".tabs").style.display=ha?"none":"";
+  document.getElementById("vHa").hidden=!ha;
+  if(ha){
+    UIV="ha";saveUI();
+    document.getElementById("vSt").hidden=true;
+    document.getElementById("vMk").hidden=true;
+    haView();
+  }else{
+    const s=UIV==="st"?"st":"mk";
+    document.querySelector('.tabs button[data-v="'+s+'"]').click();
+  }
+  window.scrollTo(0,0);
+}
+document.querySelectorAll("#topNav button[data-top]").forEach(b=>b.addEventListener("click",()=>setTop(b.dataset.top)));
 function overview(){
   const m0=M();
   $("ov").innerHTML=VALID().map(m=>{
