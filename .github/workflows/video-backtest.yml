@@ -1,0 +1,38 @@
+name: Video-Strategie Backtest
+
+# Nur manuell starten (Actions > Video-Strategie Backtest > Run workflow).
+# Schreibt nichts ins Repo: Ergebnis steht im Lauf unter "Summary" und als Download "video-backtest".
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: video-strategie-backtest
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests
+      - run: python video_backtest_test.py
+      - run: python video_backtest.py
+        env:
+          CAPITAL_API_KEY: ${{ secrets.CAPITAL_API_KEY }}
+          CAPITAL_IDENTIFIER: ${{ secrets.CAPITAL_IDENTIFIER }}
+          CAPITAL_PASSWORD: ${{ secrets.CAPITAL_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-backtest
+          path: |
+            video_backtest.json
+            video_backtest.txt
+          if-no-files-found: ignore
