@@ -154,6 +154,12 @@ P8["h"][252] = 104.6
 tr15 = V.trades(P8, kand, "H1", 1.5)
 check("R=1,5 Ziel bei 104,5", len(tr15) == 1 and tr15[0]["R"] == 1.5, str(tr15))
 
+P9 = P_leer(); lang_signal(P9, 250, 1)
+P9["l"][247:250] = [97.0, 98.0, 99.0]; P9["c"][250] = 100.0
+P9["h"][251] = 103.2                      # 1R = 103 (Risiko 3) erreicht in Kerze 251
+tr1 = V.trades(P9, kand, "H1", 1.0)
+check("R=1 (1:1) Ziel bei 103", len(tr1) == 1 and tr1[0]["R"] == 1.0 and tr1[0]["j"] == 251, str(tr1))
+
 # ---------- Trade-Ergebnisse (Short, Spiegel) ----------
 S = P_leer(ema=110.0)
 lang_signal(S, 250, -1)
@@ -191,7 +197,8 @@ daten = {"gold": {"H1": H1s, "M5": M5s, "M15": V.m15_aus_m5(M5s)}}
 erg = V.analyse(daten)
 check("analyse liefert Gold", "gold" in erg)
 check("alle drei Zeitrahmen", set(erg["gold"]["zeitrahmen"].keys()) == {"H1", "M15", "M5"}, str(erg["gold"]["zeitrahmen"].keys()))
-check("R-Stufen vorhanden", set(erg["gold"]["zeitrahmen"]["H1"].keys()) == {"R1.5", "R2", "R3"})
+check("R-Stufen vorhanden", set(erg["gold"]["zeitrahmen"]["H1"].keys()) == {"R1", "R1.5", "R2", "R3"},
+      str(erg["gold"]["zeitrahmen"]["H1"].keys()))
 txt = V.bericht(erg, "Test")
 check("bericht enthaelt Ergebnis", "R2" in txt and "Zufall" in txt)
 json.dumps(erg, default=float)  # darf nicht scheitern

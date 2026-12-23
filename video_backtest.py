@@ -16,7 +16,8 @@ REGELN (Long; Short spiegelbildlich). Farben wie im Video: gruen = weiss, rot = 
   Stop (Long): tiefstes Tief der zusammenhaengenden roten HA-Kerzen direkt vor k (die Gegenbewegung).
                Short: hoechstes Hoch der gruenen HA-Kerzen vor k. Ohne Puffer.
                Gibt es keine Gegenbewegung vor k, wird kein Trade gemacht.
-  Ziel:  Einstieg +/- R x Risiko. Im Video R = 2. Zusaetzlich getestet: R = 1,5 und R = 3 (vom Sprecher genannt).
+  Ziel:  Einstieg +/- R x Risiko. Im Video R = 2 (2:1). Zusaetzlich getestet: R = 1 (1:1), 1,5 und 3.
+         Der Sprecher nennt 1:1,5 und 3:1 als Ideen zum Testen; 1:1 kommt auf Wunsch dazu.
   Ausstieg: erster Treffer von Stop oder Ziel. Trifft eine Kerze beide, zaehlt der Stop (Verlust).
   Zeitlimit: 24 H1-, 96 M15- bzw. 288 M5-Kerzen (je 1 Tag), dann zum Schlusskurs.
   Unser Standardfilter (NICHT im Video): Stop-Abstand hoechstens 3 x ATR(14), sonst kein Trade.
@@ -47,7 +48,7 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ha_backtest as hb  # noqa: E402
 
-RS = (1.5, 2.0, 3.0)
+RS = (1.0, 1.5, 2.0, 3.0)
 ZEITRAHMEN = ("H1", "M15", "M5")
 TS = {"H1": 24, "M15": 96, "M5": 288}
 EMA_N = 200
