@@ -113,11 +113,24 @@ details.card[open]>summary::before{content:"▾ "}
   <div class="row tabs" style="margin-top:12px">
     <button class="btn on" data-v="mk">Märkte</button>
     <button class="btn" data-v="st">Übersicht</button>
+    <button class="btn" data-v="ha">Heikin-Ashi</button>
   </div>
 
   <div id="vSt" hidden>
     <div class="sec">Übersicht · Gewinnquote</div>
     <div class="card" id="ovst"></div>
+  </div>
+
+  <div id="vHa" hidden>
+    <div class="sec">Heikin-Ashi · Bot-Trend · 1R · H1</div>
+    <div class="row" id="haMk" style="margin-top:6px"></div>
+    <div class="card" id="haSum"></div>
+    <div class="card">
+      <div style="margin-top:4px"><canvas id="cvHa" style="width:100%;height:260px;display:block"></canvas></div>
+      <div class="note">▲ Einstieg Long · ▼ Einstieg Short · rote Strich-Linie: Stop · grüne Strich-Linie: Ziel 1R · ● grün: Ziel erreicht · ✕ rot: Stop getroffen · ● grau: Zeitlimit (24 Stunden) · gelbes „offen“: Trade läuft noch</div>
+    </div>
+    <div class="card" id="haList"></div>
+    <div class="note">Regel-Auswertung, keine Empfehlung. Demo-Daten, ohne Spread und Gebühren. Die App sieht nur die letzten 150 H1-Kerzen, deshalb zählen hier nur Trades aus diesem Ausschnitt. Es zählen nur fertige Kerzen.</div>
   </div>
 
   <div id="vMk">
@@ -176,7 +189,7 @@ let UIV="mk";
 function saveUI(){try{localStorage.setItem("ui",JSON.stringify({m:cur,f:frame,v:UIV}));}catch(e){}}
 try{
   const s=JSON.parse(localStorage.getItem("ui")||"null");
-  if(s){if(s.m)cur=s.m;if(s.f==="M5"||s.f==="H1"||s.f==="M15"||s.f==="D")frame=s.f;if(s.v==="mk"||s.v==="st")UIV=s.v;}
+  if(s){if(s.m)cur=s.m;if(s.f==="M5"||s.f==="H1"||s.f==="M15"||s.f==="D")frame=s.f;if(s.v==="mk"||s.v==="st"||s.v==="ha")UIV=s.v;}
   else{const old=localStorage.getItem("mk");if(old)cur=old;}
 }catch(e){}
 const cv=document.getElementById("cv");
@@ -976,6 +989,158 @@ $("att").addEventListener("click",e=>{
   $("chart").scrollIntoView({behavior:"smooth",block:"start"});
 });
 
+// ---- Heikin-Ashi-Reiter: nur Anzeige und Regel-Auswertung, keine Empfehlung ----
+// Gleiche Regeln wie ha_backtest.py (Variante Bot-Trend, Ausstieg 1R, Zeitrahmen H1):
+// Signal: 3 Heikin-Ashi-Kerzen in Folge ohne Gegendocht (die erste Kerze der Serie zaehlt).
+// Richtung: Trend wie get_trend() im Bot, auf der H1-Kerze davor. Einstieg: Schluss der Signalkerze.
+// Stop: Tief bzw. Hoch der letzten 3 echten Kerzen, hoechstens 3x ATR(14). Ziel: 1R. Zeitlimit: 24 Kerzen.
+// Trifft eine Kerze Stop und Ziel gleichzeitig, zaehlt das als Verlust. Ein Trade bleibt offen, bis Stop, Ziel oder Zeitlimit erreicht ist.
+const HA={SIG:3,STOP:3,ATR:14,MAXR:3,TS:24,ZIEL_R:1,SEK:3600};
+function haPct(x){return Math.round(x*100)+" %";}
+function haVz(x){return (x>=0?"+":"−")+Math.abs(x).toFixed(2).replace(".",",");}
+function haSerie(cs){
+  const n=cs.length,ho=[],hh=[],hl=[],hc=[];
+  for(let i=0;i<n;i++){
+    const c=cs[i];
+    hc[i]=(c.o+c.h+c.l+c.c)/4;
+    ho[i]=i===0?(c.o+c.c)/2:(ho[i-1]+hc[i-1])/2;
+    hh[i]=Math.max(c.h,ho[i],hc[i]);
+    hl[i]=Math.min(c.l,ho[i],hc[i]);
+  }
+  return {ho,hh,hl,hc};
+}
+function haAtr(cs){
+  const n=cs.length,tr=[],out=new Array(n).fill(null);
+  for(let i=0;i<n;i++){const c=cs[i],pc=i===0?c.c:cs[i-1].c;tr.push(Math.max(c.h-c.l,Math.abs(c.h-pc),Math.abs(c.l-pc)));}
+  for(let i=HA.ATR-1;i<n;i++){let s=0;for(let q=i-HA.ATR+1;q<=i;q++)s+=tr[q];out[i]=s/HA.ATR;}
+  return out;
+}
+function haTrend(cs){
+  const e20=emaSeries(cs,20),e50=emaSeries(cs,50);
+  return cs.map((c,i)=>{
+    if(i<50)return 0;
+    if(e20[i]>e50[i]&&c.c>e50[i])return 1;
+    if(e20[i]<e50[i]&&c.c<e50[i])return -1;
+    return 0;
+  });
+}
+function haTrades(cs){
+  const n=cs.length;
+  const {ho,hh,hl,hc}=haSerie(cs),at=haAtr(cs),tr=haTrend(cs);
+  const ok=(s,i)=>s===1?(hc[i]>ho[i]&&hl[i]>=ho[i]-1e-9):(hc[i]<ho[i]&&hh[i]<=ho[i]+1e-9);
+  const passt=(s,k)=>{if(k<HA.SIG-1)return false;for(let q=0;q<HA.SIG;q++)if(!ok(s,k-q))return false;return true;};
+  const out=[];
+  let busy=-1;
+  for(let k=HA.SIG-1;k<n;k++){
+    for(const s of [1,-1]){
+      if(!(passt(s,k)&&!passt(s,k-1)))continue;   // nur die erste Kerze der Serie
+      if(k<=busy||k<HA.STOP-1||k+1>=n)continue;
+      if(tr[k-1]!==s)continue;                      // Trend auf der H1-Kerze davor
+      const entry=cs[k].c;
+      let stop,risk;
+      if(s===1){stop=Math.min(...cs.slice(k-HA.STOP+1,k+1).map(c=>c.l));risk=entry-stop;}
+      else{stop=Math.max(...cs.slice(k-HA.STOP+1,k+1).map(c=>c.h));risk=stop-entry;}
+      if(!(risk>0)||at[k]===null||risk>HA.MAXR*at[k])continue;
+      const ziel=entry+s*HA.ZIEL_R*risk,ende=Math.min(n-1,k+HA.TS);
+      let js=null,jz=null;
+      for(let j=k+1;j<=ende;j++){
+        const c=cs[j];
+        if(js===null&&(s===1?c.l<=stop:c.h>=stop))js=j;
+        if(jz===null&&(s===1?c.h>=ziel:c.l<=ziel))jz=j;
+        if(js!==null||jz!==null)break;
+      }
+      let status,j=null,R=null,rAkt=null,exitP=null;
+      if(js!==null&&(jz===null||js<=jz)){status="stop";j=js;R=-1;exitP=stop;}
+      else if(jz!==null){status="ziel";j=jz;R=HA.ZIEL_R;exitP=ziel;}
+      else if(k+HA.TS<=n-1){status="zeit";j=k+HA.TS;R=s*(cs[j].c-entry)/risk;exitP=cs[j].c;}
+      else{status="offen";rAkt=s*(cs[n-1].c-entry)/risk;}
+      out.push({k,s,entry,stop,ziel,risk,status,j,R,rAkt,exitP});
+      busy=j===null?n:j;
+    }
+  }
+  return out;
+}
+function haFertig(cs){const jetzt=Date.now()/1000;return cs.filter(c=>c.t+HA.SEK<=jetzt);}
+const cvHa=document.getElementById("cvHa"),cxHa=cvHa.getContext("2d");
+// Nur die Maerkte, die im Backtest geprueft wurden (Gold und Nasdaq 100)
+const HA_MAERKTE=["gold","us100"];
+function haView(){
+  const v=VALID().filter(x=>HA_MAERKTE.includes(x.key));if(!v.length)return;
+  const m=v.find(x=>x.key===cur)||v[0];
+  $("haMk").innerHTML=v.map(x=>'<button class="btn'+(x.key===m.key?' on':'')+'" data-hm="'+x.key+'">'+x.name+'</button>').join("");
+  const cs=haFertig(m.frames.H1.candles);
+  if(!cs.length){$("haSum").textContent="Keine fertigen H1-Kerzen.";return;}
+  const tr=haTrades(cs);
+  const abg=tr.filter(x=>x.status!=="offen"),gew=abg.filter(x=>x.R>0),off=tr.filter(x=>x.status==="offen");
+  const schnitt=abg.length?abg.reduce((a,x)=>a+x.R,0)/abg.length:null;
+  $("haSum").innerHTML=
+    '<div class="st-h">'+m.name+' · Ausschnitt '+tm(cs[0].t)+' bis '+tm(cs[cs.length-1].t+HA.SEK)+'</div>'+
+    '<div class="pt">Signale im Ausschnitt: <b>'+tr.length+'</b> · abgeschlossen: <b>'+abg.length+'</b> · offen: <b>'+off.length+'</b></div>'+
+    '<div class="pt">Gewinner (Ziel erreicht): <b>'+gew.length+' von '+abg.length+'</b>'+(abg.length?' ('+haPct(gew.length/abg.length)+')':'')+'</div>'+
+    '<div class="pt">Ø R je abgeschlossenem Trade: <b>'+(schnitt===null?'-':haVz(schnitt))+'</b></div>';
+  haDraw(cs,tr,m);
+  haList(cs,tr,m);
+}
+function haDraw(cs,tr,m){
+  const d=window.devicePixelRatio||1,W=cvHa.clientWidth,H=cvHa.clientHeight;
+  if(!W||!H)return;
+  cvHa.width=W*d;cvHa.height=H*d;cxHa.setTransform(d,0,0,d,0,0);cxHa.clearRect(0,0,W,H);
+  let lo=Math.min(...cs.map(c=>c.l)),hi=Math.max(...cs.map(c=>c.h));
+  tr.forEach(x=>{lo=Math.min(lo,x.stop,x.ziel);hi=Math.max(hi,x.stop,x.ziel);});
+  const pad=(hi-lo)*0.06||1;lo-=pad;hi+=pad;
+  const padR=58,padT=8,padB=18,cw=(W-padR)/cs.length;
+  const X=i=>i*cw+cw/2,Y=p=>padT+(hi-p)/(hi-lo)*(H-padT-padB);
+  cxHa.font="11px system-ui,sans-serif";cxHa.textAlign="left";cxHa.textBaseline="middle";
+  const st=niceStep(hi-lo,5);
+  cxHa.strokeStyle="rgba(128,128,128,0.25)";cxHa.fillStyle="#9ca3af";cxHa.lineWidth=1;
+  for(let v=Math.ceil(lo/st)*st;v<=hi;v+=st){const y=Y(v);cxHa.beginPath();cxHa.moveTo(0,y);cxHa.lineTo(W-padR,y);cxHa.stroke();cxHa.fillText(fx(v,m),W-padR+4,y);}
+  cs.forEach((c,i)=>{
+    const x=X(i),col=c.c>=c.o?"#34d399":"#f87171";
+    cxHa.strokeStyle=col;cxHa.fillStyle=col;cxHa.lineWidth=1;
+    cxHa.beginPath();cxHa.moveTo(x,Y(c.h));cxHa.lineTo(x,Y(c.l));cxHa.stroke();
+    const y1=Y(c.o),y2=Y(c.c);
+    cxHa.fillRect(x-cw*0.35,Math.min(y1,y2),Math.max(cw*0.7,1),Math.max(Math.abs(y2-y1),1));
+  });
+  const linie=(x1,x2,y,col,dash)=>{cxHa.strokeStyle=col;cxHa.setLineDash(dash);cxHa.lineWidth=1;cxHa.beginPath();cxHa.moveTo(x1,y);cxHa.lineTo(x2,y);cxHa.stroke();cxHa.setLineDash([]);};
+  tr.forEach(x=>{
+    const xa=X(x.k),xb=x.j!==null?X(x.j):W-padR;
+    linie(xa,xb,Y(x.stop),"#f87171",[4,3]);
+    linie(xa,xb,Y(x.ziel),"#34d399",[4,3]);
+    linie(xa,xb,Y(x.entry),"#e5e7eb",[]);
+    const ye=Y(x.entry),up=x.s===1;
+    cxHa.fillStyle="#60a5fa";cxHa.beginPath();
+    if(up){cxHa.moveTo(xa,ye-6);cxHa.lineTo(xa-5,ye+4);cxHa.lineTo(xa+5,ye+4);}
+    else{cxHa.moveTo(xa,ye+6);cxHa.lineTo(xa-5,ye-4);cxHa.lineTo(xa+5,ye-4);}
+    cxHa.closePath();cxHa.fill();
+    if(x.j!==null){
+      const ya=Y(x.exitP);
+      if(x.status==="stop"){cxHa.strokeStyle="#f87171";cxHa.lineWidth=2;cxHa.beginPath();cxHa.moveTo(xb-4,ya-4);cxHa.lineTo(xb+4,ya+4);cxHa.moveTo(xb+4,ya-4);cxHa.lineTo(xb-4,ya+4);cxHa.stroke();}
+      else{cxHa.fillStyle=x.status==="ziel"?"#34d399":"#9ca3af";cxHa.beginPath();cxHa.arc(xb,ya,4,0,Math.PI*2);cxHa.fill();}
+      cxHa.lineWidth=1;
+    }else{
+      cxHa.fillStyle="#fbbf24";cxHa.textAlign="right";cxHa.fillText("offen",xb-4,Y(x.entry)-10);cxHa.textAlign="left";
+    }
+  });
+  cxHa.fillStyle="#9ca3af";cxHa.textBaseline="top";
+  [0,Math.floor(cs.length/2),cs.length-1].forEach(i=>{
+    cxHa.textAlign=i===0?"left":i===cs.length-1?"right":"center";
+    cxHa.fillText(tm(cs[i].t),X(i),H-padB+3);
+  });
+}
+function haList(cs,tr,m){
+  if(!tr.length){$("haList").innerHTML='<div class="note">Kein Signal in diesem Ausschnitt.</div>';return;}
+  const zeile=x=>{
+    let erg;
+    if(x.status==="offen")erg='offen (aktuell '+haVz(x.rAkt)+' R)';
+    else if(x.status==="ziel")erg='Ziel erreicht +1 R';
+    else if(x.status==="stop")erg='Stop getroffen −1 R';
+    else erg='Zeitlimit '+haVz(x.R)+' R';
+    return '<tr><td>'+tm(cs[x.k].t+HA.SEK)+'</td><td>'+(x.s===1?'▲ Long':'▼ Short')+'</td><td>'+fx(x.entry,m)+'</td><td>'+fx(x.stop,m)+'</td><td>'+fx(x.ziel,m)+'</td><td>'+erg+'</td></tr>';
+  };
+  $("haList").innerHTML='<table class="stt"><tr><th>Einstieg</th><th>Richtung</th><th>Preis</th><th>Stop</th><th>Ziel 1R</th><th>Ergebnis</th></tr>'+tr.slice().reverse().map(zeile).join("")+'</table>';
+}
+$("haMk").addEventListener("click",e=>{const t=e.target.closest("button[data-hm]");if(!t)return;cur=t.dataset.hm;saveUI();render();});
+
 function render(){
   if(!DATA)return;
   // M15 nur, wenn der Markt diesen Reiter hat. Sonst Knopf ausblenden und auf M5 zurück.
@@ -990,7 +1155,7 @@ function render(){
   if(bD)bD.style.display=hasD?"":"none";
   if(frame==="D"&&!hasD){frame="M5";document.querySelectorAll("button[data-f]").forEach(b=>b.classList.toggle("on",b.dataset.f===frame));}
   const err=[];
-  [statsView,overview,attBar,info,summary,list,draw,zoneDetail].forEach(fn=>{
+  [statsView,overview,attBar,info,summary,list,draw,zoneDetail,haView].forEach(fn=>{
     try{fn();}catch(e){err.push(fn.name+": "+e.message);console.error(e);}
   });
   let u="Stand: "+new Date(DATA.updated).toLocaleString("de-DE");
@@ -1013,7 +1178,9 @@ document.querySelector(".tabs").addEventListener("click",e=>{
   UIV=v;saveUI();
   document.getElementById("vSt").hidden=v!=="st";
   document.getElementById("vMk").hidden=v!=="mk";
+  document.getElementById("vHa").hidden=v!=="ha";
   if(v==="mk")draw();
+  if(v==="ha")haView();
   window.scrollTo(0,0);
 });
 function zoom(dir){
