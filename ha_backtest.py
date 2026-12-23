@@ -31,6 +31,9 @@ REGELN (Long; Short spiegelbildlich)
     Bot-Trend   wie Basis, aber nur in Richtung des H1-Trends wie get_trend() im Bot:
                 long = H1-EMA20 ueber EMA50 und H1-Schluss ueber EMA50, short umgekehrt, sonst kein Trade.
                 Bei M5 zaehlt die letzte H1-Kerze, die vor dem Start der M5-Kerze abgeschlossen war.
+    Zwei-Kerzen wie Basis, aber das Signal kommt schon nach 2 passenden HA-Kerzen (statt 3).
+                Quelle: therighttrader.com, "Two-bar confirmation" (zweite Kerze in neuer Farbe ohne Docht).
+                Stop, Ziele und Ausstiege bleiben wie bei Basis, damit nur das Signal geaendert wird.
   Ein Trade gleichzeitig je Markt, Zeitrahmen, Variante und Ausstiegsart.
 
 AUSWERTUNG
@@ -60,10 +63,12 @@ TAGE = {"M5": 180, "H1": 540}            # Tage zurueck, wie beim FVG-Backtest
 ZEITRAHMEN = ("H1", "M5")
 TS = {"H1": 24, "M5": 288}               # Zeitlimit in Kerzen, je 1 Tag
 SIG_N = 3                                # Anzahl HA-Kerzen fuer das Signal
+SIG_ZWEI = 2                             # Variante Zwei-Kerzen: Signal schon nach 2 HA-Kerzen
+STOP_N = 3                               # Stop: Tief bzw. Hoch der letzten 3 echten Kerzen (alle Varianten)
 MAX_RISK_ATR = 3.0
 ATR_N = 14
 EMA_SCHNELL, EMA_LANGSAM = 20, 50
-VARIANTEN = ("Basis", "Trend", "Bot-Trend")
+VARIANTEN = ("Basis", "Trend", "Bot-Trend", "Zwei-Kerzen")
 AUSSTIEGE = ("R1", "R2", "R3", "FARBE")
 ZUFALL_RUNS = 200
 ZUFALL_SEED = 42
@@ -189,27 +194,27 @@ def erlaubt_aus_h1(t_ziel, t_h1, trend_h1, dauer_h1=3600):
     return {1: tr == 1, -1: tr == -1}
 
 
-def signal_idx(ho, hh, hl, hc, sign):
-    """Indizes der ERSTEN Kerze jeder Serie von SIG_N passenden HA-Kerzen."""
+def signal_idx(ho, hh, hl, hc, sign, n_kerzen=SIG_N):
+    """Indizes der ERSTEN Kerze jeder Serie von n_kerzen passenden HA-Kerzen."""
     if sign == 1:
         ok = (hc > ho) & (hl >= ho - EPS)
     else:
         ok = (hc < ho) & (hh <= ho + EPS)
     n = len(ok)
     cond = np.zeros(n, dtype=bool)
-    if n >= SIG_N:
-        run = np.ones(n - SIG_N + 1, dtype=bool)
-        for s in range(SIG_N):
-            run &= ok[s: n - SIG_N + 1 + s]
-        cond[SIG_N - 1:] = run
+    if n >= n_kerzen:
+        run = np.ones(n - n_kerzen + 1, dtype=bool)
+        for s in range(n_kerzen):
+            run &= ok[s: n - n_kerzen + 1 + s]
+        cond[n_kerzen - 1:] = run
     new = cond.copy()
     new[1:] &= ~cond[:-1]
     return np.nonzero(new)[0]
 
 
-def kandidaten(ho, hh, hl, hc):
-    lang = [(int(k), 1) for k in signal_idx(ho, hh, hl, hc, 1)]
-    kurz = [(int(k), -1) for k in signal_idx(ho, hh, hl, hc, -1)]
+def kandidaten(ho, hh, hl, hc, n_kerzen=SIG_N):
+    lang = [(int(k), 1) for k in signal_idx(ho, hh, hl, hc, 1, n_kerzen)]
+    kurz = [(int(k), -1) for k in signal_idx(ho, hh, hl, hc, -1, n_kerzen)]
     return sorted(lang + kurz)
 
 
@@ -222,16 +227,16 @@ def run_trades(kand, h, l, c, ho, hc, at, filt, tf, ausstieg):
     out = []
     busy = -1
     for k, sign in kand:
-        if k <= busy or k < SIG_N - 1 or k + 1 >= n:
+        if k <= busy or k < STOP_N - 1 or k + 1 >= n:
             continue
         if filt is not None and not filt[sign][k]:
             continue
         entry = c[k]
         if sign == 1:
-            stop = np.min(l[k - SIG_N + 1: k + 1])
+            stop = np.min(l[k - STOP_N + 1: k + 1])
             risk = entry - stop
         else:
-            stop = np.max(h[k - SIG_N + 1: k + 1])
+            stop = np.max(h[k - STOP_N + 1: k + 1])
             risk = stop - entry
         if not (risk > 0) or not np.isfinite(at[k]) or risk > MAX_RISK_ATR * at[k]:
             continue
@@ -314,16 +319,18 @@ def analyse_tf(F, tf, h1=None):
         bot = {1: np.zeros(n, bool), -1: np.zeros(n, bool)}
     else:
         bot = erlaubt_aus_h1(F["t"], h1["t"], bot_trend(h1["c"]))
-    filter_je = {"Basis": None, "Trend": erlaubt, "Bot-Trend": bot}
+    filter_je = {"Basis": None, "Trend": erlaubt, "Bot-Trend": bot, "Zwei-Kerzen": None}
     kand = kandidaten(ho, hh, hl, hc)
+    kand_zwei = kandidaten(ho, hh, hl, hc, n_kerzen=SIG_ZWEI)
     split = int(n * 2 / 3)
 
     res = {}
     for var in VARIANTEN:
         filt = filter_je[var]
+        k_liste = kand_zwei if var == "Zwei-Kerzen" else kand
         res[var] = {}
         for ex in AUSSTIEGE:
-            tr = run_trades(kand, h, l, c, ho, hc, at, filt, tf, ex)
+            tr = run_trades(k_liste, h, l, c, ho, hc, at, filt, tf, ex)
             res[var][ex] = {
                 "gesamt": zusammen(tr),
                 "lang": zusammen([x for x in tr if x["sign"] == 1]),

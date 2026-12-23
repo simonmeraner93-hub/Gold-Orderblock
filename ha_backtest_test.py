@@ -190,6 +190,13 @@ with tempfile.TemporaryDirectory() as d:
     check("Lader Schluessel", "gold" in geladen and "M5" in geladen["gold"])
     check("Lader Werte", len(geladen["gold"]["M5"]["c"]) == 5 and nah(geladen["gold"]["M5"]["c"][0], 1.5))
 
+# 15a. Zwei-Kerzen-Signal: zwei gruene Kerzen ohne Docht reichen, die erste Kerze der Serie zaehlt
+ho = np.zeros(8); hc = np.full(8, -1.0); hl = np.full(8, -1.0); hh = np.full(8, 0.0)
+for i in (3, 4):
+    hc[i] = 1.0; hl[i] = 0.0
+check("Zwei-Kerzen Signal", list(H.signal_idx(ho, hh, hl, hc, 1, H.SIG_ZWEI)) == [4], f"{H.signal_idx(ho, hh, hl, hc, 1, H.SIG_ZWEI)}")
+check("Drei-Kerzen ohne Signal", len(H.signal_idx(ho, hh, hl, hc, 1, H.SIG_N)) == 0)
+
 # 15b. Bot-Trend wie get_trend(): steigend -> long, fallend -> short, flach -> neutral
 steigend = np.linspace(100, 200, 200)
 check("Bot-Trend steigend", H.bot_trend(steigend)[-1] == 1)
