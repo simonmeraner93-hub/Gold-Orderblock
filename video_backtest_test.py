@@ -244,6 +244,18 @@ with tempfile.TemporaryDirectory() as d:
     geladen = hb.load_offline(pfad)
     check("offline: Laden liefert H1 und M5", "H1" in geladen["gold"] and "M5" in geladen["gold"])
 
+# ---------- --stc Werte ----------
+check("parse_stc Punkt-Schreibweise", V.parse_stc("12/26/50/0.5") == (12, 26, 50, 0.5),
+      str(V.parse_stc("12/26/50/0.5")))
+check("parse_stc Komma-Schreibweise (Chart-Legende)", V.parse_stc("12/26/50/0,5") == (12, 26, 50, 0.5),
+      str(V.parse_stc("12/26/50/0,5")))
+for schlecht in ["12/26/50", "12/26/50/0.5/1", "12/26/50/0", "12/26/50/1.5", "0/26/50/0.5", "a/b/c/d", ""]:
+    try:
+        V.parse_stc(schlecht)
+        check(f"parse_stc lehnt '{schlecht}' ab", False)
+    except ValueError:
+        check(f"parse_stc lehnt '{schlecht}' ab", True)
+
 print(f"{ANZAHL[0]} Pruefungen, {len(FEHLER)} Fehler")
 if FEHLER:
     sys.exit(1)

@@ -10,13 +10,15 @@ Schalter:
   --signal stc   (Standard) Farbe der STC-Linie. Wunsch des Nutzers, Regel aus dem Video und Screenshots.
   --signal ha    Farbe der Heikin-Ashi-Kerzen (erste Version, ergibt bei gleichem Lauf dieselben Zahlen wie vorher).
   --zeitrahmen   Standard H1 (wie im Video). Komma-Liste moeglich, z. B. H1,M15,M5.
+  --stc          STC-Werte Zyklus/schnell/langsam/Glaettung, Standard 10/23/50/0.5. Deine Werte: 12/26/50/0.5.
 
 REGELN (Long; Short spiegelbildlich). Farben: gruen = weiss (steigend), rot = blau (fallend).
   Signal Long : Kerze k weiss, Kerze k-1 blau, und Schlusskurs c[k] ueber EMA200[k].
   Signal Short: Kerze k blau, Kerze k-1 weiss, und Schlusskurs c[k] unter EMA200[k].
   Signal-Farbe bei --signal stc: STC (Schaff Trend Cycle) mit Standardwerten 23/50/10 und Glaettung 0,5.
     Weiss, wenn der STC-Wert gegenueber der Vorkerze steigt, blau, wenn er faellt. Bei Stillstand bleibt
-    die letzte Farbe. Ein Wechsel ist das Signal. Die Werte des Sprechers (Einstellungen) sind unbekannt.
+    die letzte Farbe. Ein Wechsel ist das Signal. Standardwerte 10/23/50/0.5 (per --stc aenderbar).
+    Die Werte des Sprechers sind unbekannt; die Werte aus dem Chart des Nutzers sind 12/26/50/0.5.
   Signal-Farbe bei --signal ha: Heikin-Ashi-Kerzen aus echten Kerzen (wie ha_backtest.py).
   EMA200 auf echten Schlusskursen desselben Zeitrahmens. Die ersten 200 Kerzen werden nicht gehandelt.
   Einstieg: Schlusskurs der Signalkerze k (echter Kurs).
@@ -75,6 +77,18 @@ def m15_aus_m5(F5):
     agg = agg[(agg["n"] == 3) & (agg["t"] % 900 == 0)]
     return {"t": agg["t"].to_numpy(np.int64), "o": agg["o"].to_numpy(float), "h": agg["h"].to_numpy(float),
             "l": agg["l"].to_numpy(float), "c": agg["c"].to_numpy(float)}
+
+
+def parse_stc(text):
+    """'Zyklus/schnell/langsam/Glaettung', z. B. '12/26/50/0.5' oder '12/26/50/0,5'. Gibt (int, int, int, float) zurueck."""
+    teile = [p.strip().replace(",", ".") for p in str(text).split("/")]
+    if len(teile) != 4:
+        raise ValueError("--stc braucht vier Werte: Zyklus/schnell/langsam/Glaettung, z. B. 10/23/50/0.5")
+    zyklus, schnell, langsam = (int(x) for x in teile[:3])
+    glaettung = float(teile[3])
+    if min(zyklus, schnell, langsam) < 1 or not (0 < glaettung <= 1):
+        raise ValueError("Zyklus, schnell und langsam muessen >= 1 sein, Glaettung zwischen 0 und 1")
+    return zyklus, schnell, langsam, glaettung
 
 
 def _stoch_glatt(x, n, start=50.0):
@@ -284,6 +298,9 @@ def bericht(ergebnis, zeitraum, signal="stc"):
                   "Ohne Spread und Gebuehren.")
     if zeitraum:
         zeilen.append(f"Zeitraum: {zeitraum}")
+    if signal == "stc":
+        zeilen.append(f"STC-Werte: Zyklus {STC_ZYKLUS}, schnell {STC_SCHNELL}, langsam {STC_LANGSAM}, "
+                      f"Glaettung {str(STC_GLAETTUNG).replace('.', ',')}")
     zeilen.append("")
     if not any(m["zeitrahmen"] for m in ergebnis.values()):
         zeilen.append(f"Zu wenige Kerzen: je Zeitrahmen mindestens {WARM + 11} noetig (EMA200-Vorlauf).")
@@ -315,15 +332,22 @@ def bericht(ergebnis, zeitraum, signal="stc"):
 
 
 def main():
+    global STC_ZYKLUS, STC_SCHNELL, STC_LANGSAM, STC_GLAETTUNG
     ap = argparse.ArgumentParser()
     ap.add_argument("--offline", default=None, help="Pfad zu einer Datei im Format docs/data.json")
     ap.add_argument("--signal", choices=SIGNALE, default="stc", help="stc (Standard) oder ha")
     ap.add_argument("--zeitrahmen", default=",".join(ZEITRAHMEN_STANDARD),
                     help="Komma-Liste aus H1, M15, M5 (Standard: H1)")
+    ap.add_argument("--stc", default="10/23/50/0.5",
+                    help="STC-Werte Zyklus/schnell/langsam/Glaettung (Standard 10/23/50/0.5)")
     args = ap.parse_args()
     zr = tuple(x.strip() for x in args.zeitrahmen.split(",") if x.strip())
     if not zr or any(x not in ZEITRAHMEN_ALLE for x in zr):
         ap.error(f"--zeitrahmen nur aus {', '.join(ZEITRAHMEN_ALLE)}")
+    try:
+        STC_ZYKLUS, STC_SCHNELL, STC_LANGSAM, STC_GLAETTUNG = parse_stc(args.stc)
+    except ValueError as e:
+        ap.error(str(e))
 
     if args.offline:
         daten = hb.load_offline(args.offline)
