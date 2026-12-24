@@ -2,8 +2,27 @@ name: Video-Strategie Backtest
 
 # Nur manuell starten (Actions > Video-Strategie Backtest > Run workflow).
 # Schreibt nichts ins Repo: Ergebnis steht im Lauf unter "Summary" und als Download "video-backtest".
+# Standard: STC-Farbwechsel, Zeitrahmen H1, STC 10/23/50/0.5.
+# Deine Chart-Werte: stc = 12/26/50/0.5 (Legende "STC 12 26 50 0,5", Reihenfolge noch zu bestaetigen).
 on:
   workflow_dispatch:
+    inputs:
+      signal:
+        description: 'Signal: stc (STC-Farbwechsel) oder ha (Heikin-Ashi-Farbwechsel)'
+        type: choice
+        options:
+          - stc
+          - ha
+        default: stc
+        required: true
+      zeitrahmen:
+        description: 'Zeitrahmen, Komma-Liste aus H1, M15, M5'
+        default: 'H1'
+        required: true
+      stc:
+        description: 'STC Zyklus/schnell/langsam/Glaettung, z. B. 12/26/50/0.5'
+        default: '10/23/50/0.5'
+        required: true
 
 permissions:
   contents: read
@@ -23,8 +42,11 @@ jobs:
           python-version: '3.11'
       - run: pip install pandas numpy requests
       - run: python video_backtest_test.py
-      - run: python video_backtest.py
+      - run: python video_backtest.py --signal "$SIGNAL" --zeitrahmen "$ZEITRAHMEN" --stc "$STC"
         env:
+          SIGNAL: ${{ inputs.signal }}
+          ZEITRAHMEN: ${{ inputs.zeitrahmen }}
+          STC: ${{ inputs.stc }}
           CAPITAL_API_KEY: ${{ secrets.CAPITAL_API_KEY }}
           CAPITAL_IDENTIFIER: ${{ secrets.CAPITAL_IDENTIFIER }}
           CAPITAL_PASSWORD: ${{ secrets.CAPITAL_PASSWORD }}
