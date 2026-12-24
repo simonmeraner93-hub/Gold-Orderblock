@@ -1,0 +1,46 @@
+name: STC-Test Alarm (Demo)
+
+# Nur manuell starten (Actions > STC-Test Alarm (Demo) > Run workflow).
+# Schickt Telegram-Meldungen "STC-TEST (Demo)" nur, wenn die letzte abgeschlossene 1H-Kerze
+# ein STC-Farbwechsel-Signal mit EMA200 ist und hoechstens --fenster Minuten zurueckliegt.
+# Schreibt nichts ins Repo. Der stuendliche Trigger wird erst nach Freigabe eingerichtet.
+# Standard-STC 12/26/50/0.5 (Chart des Nutzers, Reihenfolge der Legende angenommen).
+on:
+  workflow_dispatch:
+    inputs:
+      stc:
+        description: 'STC Zyklus/schnell/langsam/Glaettung, z. B. 12/26/50/0.5'
+        default: '12/26/50/0.5'
+        required: true
+      fenster:
+        description: 'Frisch-Fenster in Minuten (bei stuendlichem Lauf 75)'
+        default: '75'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stc-alarm-demo
+  cancel-in-progress: false
+
+jobs:
+  alarm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests
+      - run: python stc_alarm_test.py
+      - run: python stc_alarm.py --stc "$STC" --fenster "$FENSTER"
+        env:
+          STC: ${{ inputs.stc }}
+          FENSTER: ${{ inputs.fenster }}
+          CAPITAL_API_KEY: ${{ secrets.CAPITAL_API_KEY }}
+          CAPITAL_IDENTIFIER: ${{ secrets.CAPITAL_IDENTIFIER }}
+          CAPITAL_PASSWORD: ${{ secrets.CAPITAL_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
