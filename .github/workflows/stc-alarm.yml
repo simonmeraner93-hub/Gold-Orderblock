@@ -1,11 +1,12 @@
 name: STC-Test Alarm (Demo)
 
-# Nur manuell starten (Actions > STC-Test Alarm (Demo) > Run workflow).
+# Laeuft stuendlich zur Minute 5 (UTC) und manuell (Actions > STC-Test Alarm (Demo) > Run workflow).
 # Schickt Telegram-Meldungen "STC-TEST (Demo)" nur, wenn die letzte abgeschlossene 1H-Kerze
 # ein STC-Farbwechsel-Signal mit EMA200 ist und hoechstens --fenster Minuten zurueckliegt.
-# Schreibt nichts ins Repo. Der stuendliche Trigger wird erst nach Freigabe eingerichtet.
-# Standard-STC 12/26/50/0.5 (Chart des Nutzers, Reihenfolge der Legende angenommen).
+# Schreibt nichts ins Repo. Standard-STC 12/26/50/0.5 (Chart des Nutzers, Reihenfolge der Legende angenommen).
 on:
+  schedule:
+    - cron: '5 * * * *'
   workflow_dispatch:
     inputs:
       stc:
@@ -37,8 +38,8 @@ jobs:
       - run: python stc_alarm_test.py
       - run: python stc_alarm.py --stc "$STC" --fenster "$FENSTER"
         env:
-          STC: ${{ inputs.stc }}
-          FENSTER: ${{ inputs.fenster }}
+          STC: ${{ inputs.stc || '12/26/50/0.5' }}
+          FENSTER: ${{ inputs.fenster || '75' }}
           CAPITAL_API_KEY: ${{ secrets.CAPITAL_API_KEY }}
           CAPITAL_IDENTIFIER: ${{ secrets.CAPITAL_IDENTIFIER }}
           CAPITAL_PASSWORD: ${{ secrets.CAPITAL_PASSWORD }}
