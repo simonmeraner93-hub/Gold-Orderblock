@@ -194,14 +194,43 @@ H1s = {"t": M5s["t"][::12], "o": M5s["o"][::12], "h": np.array([M5s["h"][i:i+12]
        "l": np.array([M5s["l"][i:i+12].min() for i in range(0, 6000, 12)]), "c": M5s["c"][11::12]}
 H1s["t"] = H1s["t"][:len(H1s["c"])]
 daten = {"gold": {"H1": H1s, "M5": M5s, "M15": V.m15_aus_m5(M5s)}}
-erg = V.analyse(daten)
+erg = V.analyse(daten, "stc", ("H1",))
 check("analyse liefert Gold", "gold" in erg)
-check("alle drei Zeitrahmen", set(erg["gold"]["zeitrahmen"].keys()) == {"H1", "M15", "M5"}, str(erg["gold"]["zeitrahmen"].keys()))
+check("Standard nur H1", set(erg["gold"]["zeitrahmen"].keys()) == {"H1"}, str(erg["gold"]["zeitrahmen"].keys()))
 check("R-Stufen vorhanden", set(erg["gold"]["zeitrahmen"]["H1"].keys()) == {"R1", "R1.5", "R2", "R3"},
       str(erg["gold"]["zeitrahmen"]["H1"].keys()))
-txt = V.bericht(erg, "Test")
-check("bericht enthaelt Ergebnis", "R2" in txt and "Zufall" in txt)
+erg_alle = V.analyse(daten, "ha", V.ZEITRAHMEN_ALLE)
+check("alle drei Zeitrahmen (ha)", set(erg_alle["gold"]["zeitrahmen"].keys()) == {"H1", "M15", "M5"},
+      str(erg_alle["gold"]["zeitrahmen"].keys()))
+txt = V.bericht(erg, "Test", "stc")
+check("bericht enthaelt Ergebnis und Signalname", "R2" in txt and "Zufall" in txt and "STC" in txt)
 json.dumps(erg, default=float)  # darf nicht scheitern
+
+# ---------- STC-Farbe ----------
+st = V.farbzustand(np.array([50.0, 40.0, 30.0, 35.0, 35.0, 35.0, 40.0]))
+check("farbzustand Folge: blau, blau, weiss, bleibt weiss bei Stillstand",
+      st.tolist() == [0, -1, -1, 1, 1, 1, 1], str(st.tolist()))
+st2 = V.farbzustand(np.array([50.0, 50.0, 50.0]))
+check("farbzustand ohne Bewegung bleibt 0", st2.tolist() == [0, 0, 0], str(st2.tolist()))
+t_ = np.arange(600)
+up = 3000 + t_ * 0.5 + np.sin(t_ / 5.0)
+dn = 3000 - t_ * 0.5  # ohne Welle: sonst dreht die Welle am Ende
+stc_up = V.stc_werte(up)
+stc_dn = V.stc_werte(dn)
+check("stc liegt zwischen 0 und 100",
+      bool(np.all(stc_up >= -1e-9) and np.all(stc_up <= 100 + 1e-9)
+           and np.all(stc_dn >= -1e-9) and np.all(stc_dn <= 100 + 1e-9)))
+check("stc Aufwaertstrend endet weiss", V.farbzustand(stc_up)[-1] == 1, str(V.farbzustand(stc_up)[-5:]))
+check("stc Abwaertstrend endet blau", V.farbzustand(stc_dn)[-1] == -1, str(V.farbzustand(stc_dn)[-5:]))
+Fup = {"o": up - 0.2, "h": up + 1.0, "l": up - 1.0, "c": up}
+Pup = V.vorbereiten(Fup, "stc")
+check("vorbereiten stc: gruen = weiss, rot = blau",
+      np.array_equal(Pup["gruen"], V.farbzustand(stc_up) == 1) and np.array_equal(Pup["rot"], V.farbzustand(stc_up) == -1))
+try:
+    V.vorbereiten(Fup, "unbekannt")
+    check("unbekanntes Signal wird abgelehnt", False)
+except ValueError:
+    check("unbekanntes Signal wird abgelehnt", True)
 
 # ---------- Offline-Datei ----------
 with tempfile.TemporaryDirectory() as d:

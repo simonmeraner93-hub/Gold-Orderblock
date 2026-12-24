@@ -1,4 +1,4 @@
-"""Video-Strategie (Heikin-Ashi-Farbwechsel + 200er EMA, Ziel 2R) - Backtest.
+"""Video-Strategie (Farbwechsel + 200er EMA, Ziel R) - Backtest.
 
 Getrennt von ha_backtest.py. Importiert aus ha_backtest nur Abruf, Heikin-Ashi, ATR, EMA und Wilson.
 Schreibt nur video_backtest.json und video_backtest.txt in das Arbeitsverzeichnis.
@@ -6,25 +6,30 @@ Committet nichts, aendert keinen Live-Bot.
 
 Abruf wie bisher (Capital.com Demo; Secrets CAPITAL_API_KEY, CAPITAL_IDENTIFIER, CAPITAL_PASSWORD).
 Offline-Pruefung ohne Login: --offline PFAD (Format wie docs/data.json).
+Schalter:
+  --signal stc   (Standard) Farbe der STC-Linie. Wunsch des Nutzers, Regel aus dem Video und Screenshots.
+  --signal ha    Farbe der Heikin-Ashi-Kerzen (erste Version, ergibt bei gleichem Lauf dieselben Zahlen wie vorher).
+  --zeitrahmen   Standard H1 (wie im Video). Komma-Liste moeglich, z. B. H1,M15,M5.
 
-REGELN (Long; Short spiegelbildlich). Farben wie im Video: gruen = weiss, rot = blau.
-  Heikin-Ashi aus echten Kerzen (wie ha_backtest.py).
-  Signal Long : Kerze k gruen, Kerze k-1 rot, und Schlusskurs c[k] ueber EMA200[k].
-  Signal Short: Kerze k rot, Kerze k-1 gruen, und Schlusskurs c[k] unter EMA200[k].
+REGELN (Long; Short spiegelbildlich). Farben: gruen = weiss (steigend), rot = blau (fallend).
+  Signal Long : Kerze k weiss, Kerze k-1 blau, und Schlusskurs c[k] ueber EMA200[k].
+  Signal Short: Kerze k blau, Kerze k-1 weiss, und Schlusskurs c[k] unter EMA200[k].
+  Signal-Farbe bei --signal stc: STC (Schaff Trend Cycle) mit Standardwerten 23/50/10 und Glaettung 0,5.
+    Weiss, wenn der STC-Wert gegenueber der Vorkerze steigt, blau, wenn er faellt. Bei Stillstand bleibt
+    die letzte Farbe. Ein Wechsel ist das Signal. Die Werte des Sprechers (Einstellungen) sind unbekannt.
+  Signal-Farbe bei --signal ha: Heikin-Ashi-Kerzen aus echten Kerzen (wie ha_backtest.py).
   EMA200 auf echten Schlusskursen desselben Zeitrahmens. Die ersten 200 Kerzen werden nicht gehandelt.
   Einstieg: Schlusskurs der Signalkerze k (echter Kurs).
-  Stop (Long): tiefstes Tief der zusammenhaengenden roten HA-Kerzen direkt vor k (die Gegenbewegung).
-               Short: hoechstes Hoch der gruenen HA-Kerzen vor k. Ohne Puffer.
+  Stop (Long): tiefstes Tief der zusammenhaengenden blauen Kerzen direkt vor k (die Gegenbewegung).
+               Short: hoechstes Hoch der weissen Kerzen vor k. Ohne Puffer.
                Gibt es keine Gegenbewegung vor k, wird kein Trade gemacht.
   Ziel:  Einstieg +/- R x Risiko. Im Video R = 2 (2:1). Zusaetzlich getestet: R = 1 (1:1), 1,5 und 3.
-         Der Sprecher nennt 1:1,5 und 3:1 als Ideen zum Testen; 1:1 kommt auf Wunsch dazu.
   Ausstieg: erster Treffer von Stop oder Ziel. Trifft eine Kerze beide, zaehlt der Stop (Verlust).
   Zeitlimit: 24 H1-, 96 M15- bzw. 288 M5-Kerzen (je 1 Tag), dann zum Schlusskurs.
   Unser Standardfilter (NICHT im Video): Stop-Abstand hoechstens 3 x ATR(14), sonst kein Trade.
   Ein Trade gleichzeitig je Markt, Zeitrahmen und R.
   Zeitrahmen: H1 (wie im Video), M15 (aus M5 gebildet, nur vollstaendige 3er-Gruppen), M5.
-  Nicht enthalten: STC-Indikator (die Regel dazu ist im Video nicht eindeutig gefunden),
-                   Breakeven-Stop, Spread und Gebuehren.
+  Nicht enthalten: Breakeven-Stop, Spread und Gebuehren. Der Filter kommt nur durch den Schalter dazu.
 
 ZUFALLSVERGLEICH
   Gleiche Anzahl Kandidaten wie die echten Signale, zufaellige Kerze und Richtung (ohne EMA- und
@@ -49,10 +54,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ha_backtest as hb  # noqa: E402
 
 RS = (1.0, 1.5, 2.0, 3.0)
-ZEITRAHMEN = ("H1", "M15", "M5")
+ZEITRAHMEN_ALLE = ("H1", "M15", "M5")
+ZEITRAHMEN_STANDARD = ("H1",)
+SIGNALE = ("stc", "ha")
+SIGNAL_NAME = {"stc": "STC-Farbwechsel", "ha": "Heikin-Ashi-Farbwechsel"}
 TS = {"H1": 24, "M15": 96, "M5": 288}
 EMA_N = 200
 WARM = 200
+STC_SCHNELL, STC_LANGSAM, STC_ZYKLUS, STC_GLAETTUNG = 23, 50, 10, 0.5
 OUT_JSON = "video_backtest.json"
 OUT_TXT = "video_backtest.txt"
 
@@ -68,12 +77,66 @@ def m15_aus_m5(F5):
             "l": agg["l"].to_numpy(float), "c": agg["c"].to_numpy(float)}
 
 
-def vorbereiten(F):
+def _stoch_glatt(x, n, start=50.0):
+    """Stochastik der letzten n Werte (0 bis 100). Bei Stillstand bleibt der letzte Wert."""
+    x = np.asarray(x, float)
+    s = pd.Series(x)
+    lo = s.rolling(n).min().to_numpy()
+    hi = s.rolling(n).max().to_numpy()
+    out = np.empty(len(x))
+    prev = start
+    for i in range(len(x)):
+        a, b = lo[i], hi[i]
+        if np.isfinite(a) and np.isfinite(b) and b > a:
+            prev = 100.0 * (x[i] - a) / (b - a)
+        out[i] = prev
+    return out
+
+
+def _glaetten(x, f, start=50.0):
+    out = np.empty(len(x))
+    p = start
+    for i, v in enumerate(x):
+        p = p + f * (v - p)
+        out[i] = p
+    return out
+
+
+def stc_werte(c):
+    """Schaff Trend Cycle: MACD -> Stochastik -> Glaettung -> Stochastik -> Glaettung (Standardform)."""
+    macd = hb.ema(np.asarray(c, float), STC_SCHNELL) - hb.ema(np.asarray(c, float), STC_LANGSAM)
+    k1 = _stoch_glatt(macd, STC_ZYKLUS)
+    d1 = _glaetten(k1, STC_GLAETTUNG)
+    k2 = _stoch_glatt(d1, STC_ZYKLUS)
+    return _glaetten(k2, STC_GLAETTUNG)
+
+
+def farbzustand(stc):
+    """+1 = weiss (STC steigt zuletzt), -1 = blau (STC faellt zuletzt), 0 = noch keine Richtung."""
+    n = len(stc)
+    st = np.zeros(n, dtype=int)
+    for k in range(1, n):
+        if stc[k] > stc[k - 1]:
+            st[k] = 1
+        elif stc[k] < stc[k - 1]:
+            st[k] = -1
+        else:
+            st[k] = st[k - 1]
+    return st
+
+
+def vorbereiten(F, signal="stc"):
     o, h, l, c = F["o"], F["h"], F["l"], F["c"]
-    ho, hh, hl, hc = hb.heikin_ashi(o, h, l, c)
-    return {"h": h, "l": l, "c": c, "ho": ho, "hc": hc,
-            "gruen": hc > ho, "rot": hc < ho,
-            "at": hb.atr(h, l, c), "ema": hb.ema(c, EMA_N)}
+    P = {"h": h, "l": l, "c": c, "at": hb.atr(h, l, c), "ema": hb.ema(c, EMA_N)}
+    if signal == "ha":
+        ho, hh, hl, hc = hb.heikin_ashi(o, h, l, c)
+        P.update({"ho": ho, "hc": hc, "gruen": hc > ho, "rot": hc < ho})
+    elif signal == "stc":
+        st = farbzustand(stc_werte(c))
+        P.update({"stc": st, "gruen": st == 1, "rot": st == -1})
+    else:
+        raise ValueError(f"unbekanntes Signal: {signal}")
+    return P
 
 
 def signale(P):
@@ -163,8 +226,8 @@ def zufall(P, anzahl, tf, R, rng):
     return float(np.mean([t["R"] for t in tr]))
 
 
-def markt_auswerten(F, tf, rng):
-    P = vorbereiten(F)
+def markt_auswerten(F, tf, rng, signal):
+    P = vorbereiten(F, signal)
     kand = signale(P)
     n = len(P["c"])
     cut = WARM + int((n - WARM) * 2 / 3)
@@ -188,18 +251,18 @@ def markt_auswerten(F, tf, rng):
     return ergebnis
 
 
-def analyse(daten):
+def analyse(daten, signal="stc", zeitrahmen=ZEITRAHMEN_STANDARD):
     rng = np.random.default_rng(hb.ZUFALL_SEED)
     out = {}
     for key, name, _ in hb.MARKTE:
         if key not in daten:
             continue
         out[key] = {"name": name, "zeitrahmen": {}}
-        for tf in ZEITRAHMEN:
+        for tf in zeitrahmen:
             F = daten[key].get(tf)
             if F is None or len(F["c"]) <= WARM + 10:
                 continue
-            out[key]["zeitrahmen"][tf] = markt_auswerten(F, tf, rng)
+            out[key]["zeitrahmen"][tf] = markt_auswerten(F, tf, rng, signal)
     return out
 
 
@@ -214,9 +277,11 @@ def pct(x):
     return "–" if x is None else f"{x * 100:.1f} %".replace(".", ",")
 
 
-def bericht(ergebnis, zeitraum):
-    zeilen = ["Video-Strategie: Heikin-Ashi-Farbwechsel + EMA200, Ziel R", ""]
-    zeilen.append("Regeln: Einstieg am Schluss der Farbwechsel-Kerze, Richtung nach EMA200, Stop an der Gegenbewegung, Ziel R, Zeitlimit 1 Tag. Filter: Stop hoechstens 3x ATR. Ohne Spread und Gebuehren.")
+def bericht(ergebnis, zeitraum, signal="stc"):
+    zeilen = [f"Video-Strategie: {SIGNAL_NAME[signal]} + EMA200, Ziel R", ""]
+    zeilen.append(f"Regeln: Einstieg am Schluss der Wechsel-Kerze ({SIGNAL_NAME[signal]}), Richtung nach EMA200, "
+                  "Stop an der Gegenbewegung, Ziel R, Zeitlimit 1 Tag. Filter: Stop hoechstens 3x ATR. "
+                  "Ohne Spread und Gebuehren.")
     if zeitraum:
         zeilen.append(f"Zeitraum: {zeitraum}")
     zeilen.append("")
@@ -252,27 +317,39 @@ def bericht(ergebnis, zeitraum):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--offline", default=None, help="Pfad zu einer Datei im Format docs/data.json")
+    ap.add_argument("--signal", choices=SIGNALE, default="stc", help="stc (Standard) oder ha")
+    ap.add_argument("--zeitrahmen", default=",".join(ZEITRAHMEN_STANDARD),
+                    help="Komma-Liste aus H1, M15, M5 (Standard: H1)")
     args = ap.parse_args()
+    zr = tuple(x.strip() for x in args.zeitrahmen.split(",") if x.strip())
+    if not zr or any(x not in ZEITRAHMEN_ALLE for x in zr):
+        ap.error(f"--zeitrahmen nur aus {', '.join(ZEITRAHMEN_ALLE)}")
 
     if args.offline:
         daten = hb.load_offline(args.offline)
         for key in daten:
-            if "M5" in daten[key] and "M15" not in daten[key]:
+            if "M5" in daten[key] and "M15" not in daten[key] and "M15" in zr:
                 daten[key]["M15"] = m15_aus_m5(daten[key]["M5"])
     else:
         h = hb.login()
         daten = {}
+        need_m5 = any(tf in zr for tf in ("M5", "M15"))
         for key, name, cands in hb.MARKTE:
             epic = hb.resolve(h, cands)
             if epic is None:
                 print(f"Markt nicht gefunden: {name}", file=sys.stderr)
                 continue
-            m5 = hb.fetch(h, epic, "M5", hb.TAGE["M5"])
-            h1 = hb.fetch(h, epic, "H1", hb.TAGE["H1"])
-            daten[key] = {"H1": h1, "M5": m5, "M15": m15_aus_m5(m5)}
-            print(f"{name}: " + ", ".join(f"{tf} {len(daten[key][tf]['c'])} Kerzen" for tf in ZEITRAHMEN))
+            daten[key] = {}
+            if "H1" in zr:
+                daten[key]["H1"] = hb.fetch(h, epic, "H1", hb.TAGE["H1"])
+            if need_m5:
+                m5 = hb.fetch(h, epic, "M5", hb.TAGE["M5"])
+                daten[key]["M5"] = m5
+                if "M15" in zr:
+                    daten[key]["M15"] = m15_aus_m5(m5)
+            print(f"{name}: " + ", ".join(f"{tf} {len(daten[key][tf]['c'])} Kerzen" for tf in zr if tf in daten[key]))
 
-    ergebnis = analyse(daten)
+    ergebnis = analyse(daten, args.signal, zr)
 
     zeiten = [F["t"][0] for m in daten.values() for F in m.values() if len(F["t"])]
     zeiten_bis = [F["t"][-1] for m in daten.values() for F in m.values() if len(F["t"])]
@@ -282,10 +359,12 @@ def main():
         bis = datetime.fromtimestamp(int(max(zeiten_bis)), tz=timezone.utc).strftime("%d.%m.%Y")
         zeitraum = f"{von} bis {bis} (UTC)"
 
-    txt = bericht(ergebnis, zeitraum)
+    txt = bericht(ergebnis, zeitraum, args.signal)
     with open(OUT_JSON, "w", encoding="utf-8") as f:
-        json.dump({"zeitraum": zeitraum, "regeln": {"ema": EMA_N, "rs": list(RS), "zeitlimit": TS,
-                                                       "max_risiko_atr": hb.MAX_RISK_ATR},
+        json.dump({"zeitraum": zeitraum, "signal": args.signal, "zeitrahmen": list(zr),
+                   "regeln": {"ema": EMA_N, "rs": list(RS), "zeitlimit": TS,
+                              "max_risiko_atr": hb.MAX_RISK_ATR,
+                              "stc": [STC_SCHNELL, STC_LANGSAM, STC_ZYKLUS, STC_GLAETTUNG]},
                    "ergebnis": ergebnis}, f, ensure_ascii=False, indent=1, default=float)
     with open(OUT_TXT, "w", encoding="utf-8") as f:
         f.write(txt)
