@@ -1,6 +1,7 @@
 {
  "zonen": {
   "gold|4H|-1|1797883200": "offen",
+  "gold|4H|1|1798070400": "offen",
   "gold|H1|-1|1797825600": "gebrochen",
   "gold|H1|-1|1797843600": "offen",
   "gold|H1|-1|1797919200": "gebrochen",
@@ -15,16 +16,18 @@
   "gold|H1|1|1798016400": "gebrochen",
   "gold|H1|1|1798048800": "offen",
   "gold|H1|1|1798052400": "offen",
+  "gold|H1|1|1798063200": "gehalten",
   "us100|4H|-1|1797883200": "gehalten",
-  "us100|4H|-1|1797940800": "gehalten",
+  "us100|4H|-1|1797940800": "gebrochen",
   "us100|4H|-1|1797955200": "gebrochen",
   "us100|4H|-1|1797969600": "gebrochen",
   "us100|4H|1|1797825600": "gebrochen",
   "us100|4H|1|1797840000": "gebrochen",
   "us100|4H|1|1798056000": "offen",
+  "us100|4H|1|1798070400": "offen",
   "us100|H1|-1|1797868800": "gebrochen",
-  "us100|H1|-1|1797915600": "offen",
-  "us100|H1|-1|1797919200": "gehalten",
+  "us100|H1|-1|1797915600": "gebrochen",
+  "us100|H1|-1|1797919200": "gebrochen",
   "us100|H1|-1|1797926400": "gebrochen",
   "us100|H1|-1|1797930000": "gebrochen",
   "us100|H1|-1|1797948000": "gebrochen",
@@ -37,6 +40,8 @@
   "us100|H1|1|1797976800": "gebrochen",
   "us100|H1|1|1797980400": "gebrochen",
   "us100|H1|1|1798016400": "gehalten",
-  "us100|H1|1|1798052400": "offen"
+  "us100|H1|1|1798052400": "offen",
+  "us100|H1|1|1798063200": "gehalten",
+  "us100|H1|1|1798066800": "gebrochen"
  }
 }
