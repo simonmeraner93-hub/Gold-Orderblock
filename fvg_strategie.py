@@ -7,8 +7,10 @@ Abruf: wie break_retest.py (Capital.com Demo; Secrets CAPITAL_API_KEY, CAPITAL_I
 CAPITAL_PASSWORD). Offline-Pruefung ohne Login: --offline PFAD (Format wie docs/data.json).
 
 REGELN (Long; Short spiegelbildlich)
-  1 Richtung       H1-Trend long: EMA20 ueber EMA50 und Schlusskurs ueber EMA50 (wie der Bot).
-                   Neutral: kein Trade.
+  1 Richtung       Trend nach der zuletzt respektierten H1-FVG. Respektiert: der Kurs tippt die Luecke an
+                   und schliesst danach auf der Herkunftsseite (bullisch: ueber der Oberkante).
+                   Bullisch -> long, baerisch -> short. Noch keine respektierte Luecke: neutral, kein Trade.
+                   Vergleich: --trend ema (EMA20 ueber/unter EMA50 und Schluss, wie der Bot).
   2 Zone           Bullische FVG auf H1 (Variante "H1") bzw. auf 4H, aus H1 gebildet (Variante "4H").
                    Lücke: Tief der 3. Kerze liegt ueber dem Hoch der 1. Kerze.
                    Zone = Hoch der 1. bis Tief der 3. Kerze. Gueltig ab Schluss der 3. Kerze, 72 Stunden.
@@ -21,7 +23,9 @@ REGELN (Long; Short spiegelbildlich)
   5 Einstieg       Limit an der Oberkante der neuen 5M-FVG. Gefuellt, sobald ein Tief dort hineinlaeuft
                    (ab der 2. Kerze nach der FVG). Storniert bei Schluss unter deren Unterkante oder nach 24 Kerzen.
   6 Stop           Tief des Sweeps. Stop-Abstand hoechstens 3x ATR(14) auf 5M.
-  7 Ziel           1R, 2R und 3R getrennt ausgewertet. Trifft eine Kerze Stop und Ziel gleichzeitig: Verlust.
+  7 Ziel           1R, 2R, 3R und 'hoch' getrennt ausgewertet. 'hoch' = naechstes bestaetigtes Swing-Hoch
+                   ueber dem Einstieg (mind. 1R entfernt, im Zeitlimit gesucht); fehlt es, kein Trade in dieser Variante.
+                   Trifft eine Kerze Stop und Ziel gleichzeitig: Verlust.
                    Nach 288 Kerzen (1 Tag) Ausstieg zum Schlusskurs. Ein Trade gleichzeitig je Markt und Variante.
 
 ZUORDNUNG WIE IM VIDEO
@@ -68,10 +72,12 @@ ZONE_AGE = 72 * 3600  # Zone gueltig 72 Stunden
 ATR_N = 14
 MAX_RISK_ATR = 3.0    # Stop-Abstand hoechstens 3x ATR auf M5
 RRS = (1, 2, 3)       # Ziele in R
+TREND = "gaps"       # "gaps": letzte respektierte H1-FVG (Video). "ema": EMA20/EMA50 (Vergleich)
 ROME = ZoneInfo("Europe/Rome")
 
 REGELN = [
-    "1 Richtung: H1-Trend long (EMA20 ueber EMA50 und Schluss ueber EMA50). Neutral: kein Trade.",
+    "1 Richtung: Trend nach der zuletzt respektierten H1-FVG. Respektiert: Kurs tippt die Luecke an und schliesst",
+    "   danach auf der Herkunftsseite (bullisch: ueber der Oberkante). Bullisch: long. Baerisch: short. Noch keine: kein Trade.",
     "2 Zone: bullische FVG auf H1 bzw. 4H. Zone = Hoch der 1. bis Tief der 3. Kerze. 72 Stunden gueltig.",
     "   Beruehrt: 5M-Tief erreicht die Oberkante. Gebrochen: 5M-Schluss unter der Unterkante.",
     "3 Manipulation: Sweep in der Zone (5M bei H1-Zonen, 15M bei 4H-Zonen). Kerze unterschreitet das Tief der",
@@ -80,10 +86,11 @@ REGELN = [
     "   und erzeugt selbst eine neue 5M-FVG.",
     "5 Einstieg: Limit an der Oberkante der neuen 5M-FVG, bis 24 Kerzen. Storno bei Schluss unter der Unterkante.",
     "6 Stop: Tief des Sweeps. Hoechstens 3x ATR(14) auf 5M.",
-    "7 Ziel (Video, Hauptergebnis 'teil'): bei 1R die Haelfte raus, danach Stop auf Einstieg (Break-even),",
-    "   Rest bis 3R. Zum Vergleich: volle Position auf 1R, 2R oder 3R. Stop und Ziel in derselben Kerze: Verlust.",
+    "7 Ziele (je getrennt ausgewertet): 1R, 2R, 3R. 'teil' (Hauptergebnis): bei 1R die Haelfte raus, danach Stop auf",
+    "   Einstieg (Break-even), Rest bis 3R. 'hoch': naechstes bestaetigtes Swing-Hoch ueber dem Einstieg, mindestens",
+    "   1R entfernt. Fehlt es im Zeitlimit, kein Trade in dieser Variante. Stop und Ziel in derselben Kerze: Verlust.",
     "   Ausstieg nach 1 Tag. Ein Trade gleichzeitig je Markt und Variante.",
-    "Abweichung: Einstieg auf 5M bzw. 15M statt 1M. Keine Teilgewinne und kein Break-even wie im Video.",
+    "Abweichung: Haupteinstieg auf 5M bzw. 15M statt 1M. Sitzungen nur zur Auswertung, kein Filter.",
     "Variante 1M (zusaetzlich, wenn 1M-Daten vorliegen): 5M-FVG in Trendrichtung innerhalb einer gehaltenen 1H/4H-Zone.",
     "   Schwingtief T in der FVG. Der Kurs unterschreitet T innerhalb 30 Minutenkerzen. Danach schliesst eine",
     "   bullische Kerze ueber dem Schwinghoch vor T, Koerper >= 1,5x Durchschnitt, innerhalb 60 Minutenkerzen ab T.",
@@ -187,7 +194,36 @@ def agg(A, sec, min_n):
             "c": out["c"].values.astype(float)}
 
 
-def trend_arr(H):
+def trend_gaps(H):
+    """Trend je H1-Kerze aus den respektierten H1-FVGs: die zuletzt respektierte Luecke bestimmt die Richtung.
+    Respektiert: der Kurs tippt die Luecke an (Tief erreicht die Oberkante) und schliesst danach auf der
+    Herkunftsseite, bevor er die Gegenseite schliesst. Gilt ab dem Schluss dieser Kerze. Anfang: 0 (neutral)."""
+    n = len(H["c"])
+    ev = np.full(n, np.nan)
+    if n < 3:
+        return np.zeros(n, dtype=int)
+    for sign in (1, -1):
+        F = flip(H, sign)
+        h, l, c = F["h"], F["l"], F["c"]
+        m = np.arange(1, n - 1)
+        for i in m[l[m + 1] > h[m - 1]]:
+            lo, hi = float(h[i - 1]), float(l[i + 1])
+            j0 = int(i) + 2
+            tou = np.nonzero(l[j0:] <= hi)[0]
+            if len(tou) == 0:
+                continue
+            jt = j0 + int(tou[0])
+            resp = np.nonzero(c[jt:] > hi)[0]
+            if len(resp) == 0:
+                continue
+            jr = jt + int(resp[0])
+            if np.any(c[jt:jr] < lo):
+                continue                  # vorher unter die Unterkante geschlossen: nicht respektiert
+            ev[jr] = sign
+    return pd.Series(ev).ffill().fillna(0).astype(int).values
+
+
+def trend_ema(H):
     """Trend je H1-Kerze: +1 long, -1 short, 0 neutral. Gleiche Regel wie der Bot (EMA20/EMA50 und Schluss)."""
     c = pd.Series(H["c"])
     e20 = c.ewm(span=20, adjust=False).mean().values
@@ -197,6 +233,11 @@ def trend_arr(H):
     t[(e20 > e50) & (cv > e50)] = 1
     t[(e20 < e50) & (cv < e50)] = -1
     return t
+
+
+def trend_arr(H):
+    """Trend je H1-Kerze (+1 long, -1 short, 0 neutral). Auswahl ueber TREND: 'gaps' (Standard) oder 'ema'."""
+    return trend_gaps(H) if TREND == "gaps" else trend_ema(H)
 
 
 def find_gaps(A, tf_sec):
@@ -230,8 +271,11 @@ def prep_m5(M):
     gap3 = np.zeros(n, dtype=bool)
     if n > 2:
         gap3[1:n - 1] = l[2:] > h[:-2]
+    sw_hi = np.zeros(n, dtype=bool)
+    if n > 2:
+        sw_hi[1:n - 1] = (h[1:n - 1] > h[:n - 2]) & (h[1:n - 1] > h[2:])
     return {"t": M["t"], "o": o, "h": h, "l": l, "c": c, "pm": pm, "sweep": sweep,
-            "big": big, "gap3": gap3, "atr": atr}
+            "big": big, "gap3": gap3, "atr": atr, "sw_hi": np.nonzero(sw_hi)[0]}
 
 
 def zone_range(M, lo, hi, known):
@@ -360,6 +404,59 @@ def sim_teil(M, k_fill, entry, sl, R, ts=TIME_STOP):
     return None, n - 1
 
 
+def sim_ziel(M, k_fill, entry, sl, tp, ts=TIME_STOP):
+    """Ergebnis in R bei festem Kursziel tp (Long-Sicht). Stop und Ziel in derselben Kerze: Stop zuerst."""
+    R = entry - sl
+    n = len(M["c"])
+    end = k_fill + ts
+    for m in range(k_fill, min(end, n)):
+        if M["l"][m] <= sl:
+            return -1.0, m
+        if M["h"][m] >= tp:
+            return float((tp - entry) / R), m
+    if end <= n:
+        m = end - 1
+        return float((M["c"][m] - entry) / R), m
+    return None, n - 1
+
+
+def ziel_hoch(h, sw, k, entry, sl, lb):
+    """Naechstes bestaetigtes Swing-Hoch ueber dem Einstieg, mindestens 1R entfernt (Long-Sicht).
+    Bestaetigt: die Kerze rechts davon ist vor dem Einstieg geschlossen (q <= k-2). Suche hoechstens lb Kerzen zurueck.
+    None, wenn keins passt."""
+    R = entry - sl
+    a = int(np.searchsorted(sw, max(0, k - lb), side="left"))
+    b = int(np.searchsorted(sw, k - 2, side="right"))
+    if b <= a:
+        return None
+    vals = h[sw[a:b]]
+    ok = vals >= entry + R
+    if not np.any(ok):
+        return None
+    return float(vals[ok].min())
+
+
+def ergebnisse(M, sw, k_fill, entry, sl, R, ts):
+    """Alle Ziele eines Setups: 1R, 2R, 3R, Teil, naechstes Hoch. Zeitlimit ts Kerzen ab dem Einstieg."""
+    res, ex = {}, {}
+    for kk in RRS:
+        r, m = sim(M, k_fill, entry, sl, R, kk, ts)
+        res[kk] = r
+        ex[kk] = int(M["t"][m])
+    r, m = sim_teil(M, k_fill, entry, sl, R, ts)
+    res["teil"] = r
+    ex["teil"] = int(M["t"][m])
+    tp = ziel_hoch(M["h"], sw, k_fill, entry, sl, ts)
+    if tp is None:
+        res["hoch"] = "kein_ziel"
+        ex["hoch"] = None
+    else:
+        r, m = sim_ziel(M, k_fill, entry, sl, tp, ts)
+        res["hoch"] = r
+        ex["hoch"] = int(M["t"][m])
+    return res, ex
+
+
 # ---------- Variante 1M: Ruecksetzer im Minutenchart (Video) ----------
 # Regeln (Long-Sicht, Short ueber flip):
 #   a) 5M-FVG in Trendrichtung, die in einer gehaltenen 1H- oder 4H-Zone liegt (zum Zeitpunkt ihres Bekanntwerdens).
@@ -463,11 +560,11 @@ def find_setup_1m(M, P, lo, hi, known):
 def summarize(trades, t_split):
     """Gleiche Auswertung wie bei der Hauptvariante: je Markt und Ziel nur ein Trade gleichzeitig."""
     varianten, gewaehlt = {}, {}
-    for kk in list(RRS) + ["teil"]:
+    for kk in list(RRS) + ["teil", "hoch"]:
         busy = -1
         taken = []
         for tr in trades:
-            if tr["t_fill"] < busy:
+            if tr["res"][kk] == "kein_ziel" or tr["t_fill"] < busy:
                 continue
             taken.append(tr)
             busy = tr["t_exit"][kk] if tr["res"][kk] is not None else float("inf")
@@ -507,14 +604,7 @@ def analyse_1m(M5, H1, M1):
             ih = int(np.searchsorted(kn1, su["t_entry"], side="right") - 1)
             if ih < 0 or trH[ih] != sign:
                 continue
-            res, ex = {}, {}
-            for kk in RRS:
-                r, m = sim(M1f, su["k_fill"], su["entry"], su["sl"], su["R"], kk, TIME_STOP_1M)
-                res[kk] = r
-                ex[kk] = int(M1f["t"][m])
-            r, m = sim_teil(M1f, su["k_fill"], su["entry"], su["sl"], su["R"], TIME_STOP_1M)
-            res["teil"] = r
-            ex["teil"] = int(M1f["t"][m])
+            res, ex = ergebnisse(M1f, P["sw_hi"], su["k_fill"], su["entry"], su["sl"], su["R"], TIME_STOP_1M)
             zlo, zhi = (lo, hi) if sign == 1 else (-hi, -lo)
             trades.append({
                 "richtung": "long" if sign == 1 else "short", "t_fill": su["t_entry"],
@@ -528,7 +618,7 @@ def analyse_1m(M5, H1, M1):
     for tr in trades[-40:]:
         rec = {x: tr[x] for x in ("richtung", "einstieg", "stop", "zone", "sitzung")}
         rec["zeit"] = fmt(tr["t_fill"])
-        rec["ergebnis"] = {str(kk): tr["res"][kk] for kk in list(RRS) + ["teil"]}
+        rec["ergebnis"] = {str(kk): tr["res"][kk] for kk in list(RRS) + ["teil", "hoch"]}
         rec["genommen_teil"] = id(tr) in gewaehlt["teil"]
         setups.append(rec)
     return {"container_gesamt": container_n, "setups_gesamt": len(trades),
@@ -586,14 +676,7 @@ def analyse(M5, H1):
                     if ih < 0 or trH[ih] != sign:
                         continue
                     k = su["k"]
-                    res, ex = {}, {}
-                    for kk in RRS:
-                        r, m = sim(Mf, k, su["entry"], su["sl"], su["R"], kk)
-                        res[kk] = r
-                        ex[kk] = int(Mf["t"][m])
-                    r, m = sim_teil(Mf, k, su["entry"], su["sl"], su["R"])
-                    res["teil"] = r
-                    ex["teil"] = int(Mf["t"][m])
+                    res, ex = ergebnisse(Mf, Mf["sw_hi"], k, su["entry"], su["sl"], su["R"], TIME_STOP)
                     zlo, zhi = (lo, hi) if sign == 1 else (-hi, -lo)
                     trades.append({
                         "richtung": "long" if sign == 1 else "short",
@@ -602,29 +685,12 @@ def analyse(M5, H1):
                         "zone": [round(zlo, 2), round(zhi, 2)], "sitzung": sitzung(int(Mf["t"][k])),
                     })
         trades.sort(key=lambda x: x["t_fill"])
-        varianten = {}
-        gewaehlt = {}
-        for kk in list(RRS) + ["teil"]:
-            busy = -1
-            taken = []
-            for tr in trades:
-                if tr["t_fill"] < busy:
-                    continue
-                taken.append(tr)
-                r = tr["res"][kk]
-                busy = tr["t_exit"][kk] if r is not None else float("inf")
-            gewaehlt[kk] = {id(tr) for tr in taken}
-            rs = [tr["res"][kk] for tr in taken]
-            spät = [tr["res"][kk] for tr in taken if tr["t_fill"] >= t_split]
-            sess = {}
-            for name in ("09-12 Uhr", "15:30-18 Uhr", "uebrige"):
-                sess[name] = stats([tr["res"][kk] for tr in taken if tr["sitzung"] == name], kk)
-            varianten[str(kk)] = {"gesamt": stats(rs, kk), "letztes_drittel": stats(spät, kk), "sitzung": sess}
+        varianten, gewaehlt = summarize(trades, t_split)
         setups = []
         for tr in trades[-40:]:
             rec = {x: tr[x] for x in ("richtung", "einstieg", "stop", "zone", "sitzung")}
             rec["zeit"] = fmt(tr["t_fill"])
-            rec["ergebnis"] = {str(kk): tr["res"][kk] for kk in list(RRS) + ["teil"]}
+            rec["ergebnis"] = {str(kk): tr["res"][kk] for kk in list(RRS) + ["teil", "hoch"]}
             rec["genommen_teil"] = id(tr) in gewaehlt["teil"]
             setups.append(rec)
         out[zname] = {"gaps": {"gesamt": sum(gap_cnt.values()), **{k: gap_cnt.get(k, 0) for k in
@@ -645,7 +711,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--offline", default=None, help="docs/data.json-Format, nur zum Pruefen ohne Login")
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--trend", choices=["gaps", "ema"], default="gaps",
+                    help="gaps: letzte respektierte H1-FVG (Video, Standard); ema: EMA20/EMA50 (Vergleich)")
     a = ap.parse_args()
+    global TREND
+    TREND = a.trend
 
     if a.offline:
         modus = "offline"
@@ -691,10 +761,11 @@ def main():
         "stand": datetime.now(timezone.utc).astimezone(ROME).strftime("%d.%m.%Y %H:%M"),
         "modus": modus,
         "regeln": REGELN,
-        "parameter": {"sweep_kerzen": N_SWEEP, "koerper_faktor": DISP_BODY, "displacement_fenster": DISP_WIN,
+        "parameter": {"trend": TREND, "sweep_kerzen": N_SWEEP, "koerper_faktor": DISP_BODY, "displacement_fenster": DISP_WIN,
                       "einstieg_kerzen": ENTRY_WAIT, "ausstieg_kerzen": TIME_STOP, "zone_stunden": 72,
                       "max_risiko_atr": MAX_RISK_ATR, "ziele_R": list(RRS),
                       "hauptziel": "teil", "teil": {"anteil_bei_1R": TEIL_ANTEIL, "rest_ziel_R": TEIL_REST_R},
+                      "ziel_hoch": {"mindestens_R": 1, "suche_kerzen": TIME_STOP},
                       "manipulation": {"H1": "5M", "4H": "15M"},
                       "einstieg_1m": {"schwung": "1 Kerze links und rechts", "ueberschreiten_kerzen": OVER_WAIT_1M,
                                       "bruch_kerzen": BREAK_WAIT_1M, "ausstieg_kerzen": TIME_STOP_1M,

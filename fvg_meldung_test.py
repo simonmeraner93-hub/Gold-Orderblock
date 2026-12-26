@@ -71,7 +71,10 @@ def sammeln(meldungen):
 
 
 # 1 Vorbereitung
-check("Trend am letzten H1-Schluss ist long", int(F.trend_arr(H1)[-1]) == 1)
+F.TREND = "ema"
+check("Vergleich EMA: Trend am letzten H1-Schluss ist long", int(F.trend_arr(H1)[-1]) == 1)
+F.TREND = "gaps"
+check("Trend nach respektierter H1-Luecke: Ausbruch allein ergibt noch keinen Trend", int(F.trend_arr(H1)[-1]) == 0)
 z = bull_h1(zonen(OFFEN))
 check("eine bullische 1H-Zone 129 bis 133,2 gefunden", len(z) == 1 and abs(z[0]["hi"] - 133.2) < 1e-6)
 check("Schluessel der Zone ist stabil", len(z) == 1 and z[0]["key"] == K)
