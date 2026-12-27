@@ -29,7 +29,7 @@ SWING = 10
 SHOW = 150
 HIST_TAGE = 3   # Nur Anzeige: gueltige und angetestete Blöcke so viele Tage vor heute stehen in der App (keine Meldung, keine Statistik)
 WINDOW_MIN = 30
-STATS_RULE = "h1-struktur"   # Version der Statistikregel (Richtung aus der 1H-Struktur, Video-Regel). Aendert sie sich, baut sich die Statistik neu auf
+STATS_RULE = "video-h1-bezug"   # Version der Statistikregel (Video-Regel: H1-Karte, M5-Einstieg mit H1-Bezug, Richtung aus der 1H-Struktur). Aendert sie sich, baut sich die Statistik neu auf
 LOG_KEEP_DAYS = 14   # so lange bleiben einzelne Testtrades in data.json, danach nur noch als Zaehler im Archiv
 STATE_FILE = "sent.json"
 LONG_FILE = "docs/stats_long.json"   # Langzeit-Statistik, erzeugt von stats_long.py (eigener taeglicher Lauf)
@@ -660,9 +660,11 @@ def trend_ok(tr, h1_open, t_close, long_):
 def h1_bezug(b5, blocks_h1, t_imp, t_ref=None):
     """Video-Regel: Ein M5-Orderblock zaehlt nur, wenn vorher ein H1-Orderblock gleicher Richtung angetestet wurde
     und gehalten hat, und der M5-Block sich darauf bezieht.
-    t_imp: Startzeit der Impulskerze des M5-Blocks (Unix-Sekunden). Der H1-Antest muss davor liegen, und die
-    Zonen muessen sich ueberlappen. t_ref: Zeit des Ereignisses (Block, Antest oder Einstieg). Der H1-Block darf
-    bis dahin nicht ungueltig geworden sein. Gibt den H1-Block zurueck oder None."""
+    t_imp: Startzeit der Impulskerze des M5-Blocks (Unix-Sekunden). Der H1-Antest muss davor liegen.
+    Lage: Der M5-Block liegt in der H1-Zone, bei Long darueber, bei Short darunter. Er darf nicht auf die
+    Gegenseite der Zone hinausragen.
+    t_ref: Zeit des Ereignisses (Block, Antest oder Einstieg). Der H1-Block darf bis dahin nicht ungueltig geworden sein.
+    Gibt den H1-Block zurueck oder None."""
     if t_ref is None:
         t_ref = t_imp
     for hb in blocks_h1:
@@ -674,16 +676,24 @@ def h1_bezug(b5, blocks_h1, t_imp, t_ref=None):
             continue   # H1 muss vorher angetestet sein
         if hb["inv_t"] is not None and hb["inv_t"] <= t_ref:
             continue   # H1 ist bis zum Ereignis nicht gehalten worden
-        if not (b5["lo"] <= hb["hi"] and b5["hi"] >= hb["lo"]):
-            continue   # M5-Block liegt nicht in der H1-Zone: keine Beziehung
+        if hb["kind"] == "long":
+            lage_ok = b5["hi"] >= hb["lo"] and b5["lo"] >= hb["lo"]   # in der H1-Zone oder darueber
+        else:
+            lage_ok = b5["lo"] <= hb["hi"] and b5["hi"] <= hb["hi"]   # in der H1-Zone oder darunter
+        if not lage_ok:
+            continue   # M5-Block liegt auf der falschen Seite oder ragt ueber die Gegenseite: keine Beziehung
         return hb
     return None
 
 
-def bezug_zeile(hb, dec):
-    """Zeile in der Telegram-Nachricht eines M5-Signals: auf welchen H1-Block es sich bezieht."""
+def bezug_zeile(hb, b5, dec):
+    """Zeile in der Telegram-Nachricht eines M5-Signals: auf welchen H1-Block es sich bezieht und wo der M5-Block liegt."""
     art = "Long" if hb["kind"] == "long" else "Short"
-    return f"Bezug H1 {art}-OB {hb['lo']:.{dec}f} bis {hb['hi']:.{dec}f}: angetestet, gehalten"
+    if b5["hi"] >= hb["lo"] and b5["lo"] <= hb["hi"]:
+        lage = "in der H1-Zone"
+    else:
+        lage = "darüber" if hb["kind"] == "long" else "darunter"
+    return f"Bezug H1 {art}-OB {hb['lo']:.{dec}f} bis {hb['hi']:.{dec}f}: angetestet, gehalten, M5 {lage}"
 
 
 def ltf_confirm(m5, start, zlo, zhi, long_):
@@ -711,68 +721,12 @@ def ltf_confirm(m5, start, zlo, zhi, long_):
     return None
 
 
-def ltf_trades(h1, m5, m5_full, blocks_h1):
-    """LTF-Statistiktest (nur Statistik, kein Alarm): H1-Zone, angrenzend, mit FVG, im Trend.
-    Antest und Bestaetigung auf M5, Stop an der Zonenkante, Ziel LTF_RR. Regeln wie backtest_entry.py."""
-    trades = []
-    if len(h1) < 61 or len(m5) < 2:
-        return trades
-    tr = trend_series(h1)
-    h1_t = [int(x.timestamp()) for x in h1.time]
-    m5_t = [int(x.timestamp()) for x in m5.time]
-    for b in blocks_h1:
-        k, i = b["k"], b["i"]
-        if k != i - 1 or not b["fvg"] or i + 1 >= len(h1) or i + 1 < 60:
-            continue
-        long_ = b["kind"] == "long"
-        zlo, zhi = float(h1["low"].iloc[k]), float(h1["high"].iloc[k])
-        if not zhi - zlo > 0:
-            continue
-        s = next((q for q, t in enumerate(m5_t) if t >= h1_t[i] + 3600), None)
-        if s is None:
-            continue
-        j = ltf_confirm(m5, s, zlo, zhi, long_)
-        if j is None:
-            continue
-        if not trend_ok(tr, h1_t, m5_t[j] + 300, long_):
-            continue   # Einstieg nur in Trendrichtung (H1-Trend zum Einstiegszeitpunkt)
-        price = float(m5["close"].iloc[j])
-        stop = zlo if long_ else zhi
-        risk = abs(price - stop)
-        if not risk > 0:
-            continue
-        tgt = price + LTF_RR * risk if long_ else price - LTF_RR * risk
-        ec = m5.iloc[j]
-        res = "offen"
-        if (ec["low"] <= stop) if long_ else (ec["high"] >= stop):
-            res = "stop"
-        else:
-            for q in range(j + 1, len(m5_full)):
-                c_ = m5_full.iloc[q]
-                if (c_["low"] <= stop) if long_ else (c_["high"] >= stop):
-                    res = "stop"
-                    break
-                if (c_["high"] >= tgt) if long_ else (c_["low"] <= tgt):
-                    res = "ziel"
-                    break
-        if res == "ziel":
-            r = LTF_RR
-        elif res == "stop":
-            r = -1.0
-        else:
-            last = float(m5_full["close"].iloc[-1])
-            r = ((last - price) if long_ else (price - last)) / risk
-        trades.append({"id": f"H1-{b['kind']}-{b['t']}-ltf", "tf": "H1", "kind": b["kind"],
-                       "t": m5_t[j], "res": res, "r": round(r, 2)})
-    trades.sort(key=lambda x: x["t"], reverse=True)
-    return trades
-
-
 def paper_stats(dfs, blocks_all, entry_fn=entry_check, tag="", filter_fn=None):
-    """Testtrades 1:1 ueber alle Zonen der geladenen Kerzen - auch ueber Zonen, die danach
-    durchbrochen wurden (sonst wuerden gerade die Stops fehlen). Regeln wie beim Einstiegsalarm.
-    entry_fn bestimmt den Einstieg (Standard: Bestaetigungskerze; Variante: EMA 13).
-    filter_fn(t_close, long_) bestimmt die erlaubte Richtung (Standard: H1-Trend; Variante: 1H-Struktur)."""
+    """Testtrades 1:1 nach der Video-Regel, wie beim Alarm: Einstieg nur auf M5 (entry_fn), und nur wenn der
+    M5-Block sich auf einen angetesteten, gehaltenen H1-Block bezieht (h1_bezug, zum Einstiegszeitpunkt).
+    Richtung: H1-Struktur zum Einstiegszeitpunkt (filter_fn, Standard trend_ok). H1 hat keine eigenen Einstiege,
+    die H1-Spalte bleibt bei 0. Auch Zonen, die danach durchbrochen wurden, zaehlen mit (sonst fehlen die Stops).
+    entry_fn bestimmt den Einstieg (Standard: Bestaetigungskerze; Variante: EMA 13)."""
     stats, trades = {}, []
     h1df = dfs["H1"][0]
     tr_h1 = trend_series(h1df)
@@ -780,6 +734,9 @@ def paper_stats(dfs, blocks_all, entry_fn=entry_check, tag="", filter_fn=None):
     if filter_fn is None:
         filter_fn = lambda t_close, long_: trend_ok(tr_h1, h1_open, t_close, long_)
     for tf, (df, full, mins) in dfs.items():
+        if tf != "M5":
+            stats[tf] = {"z": 0, "s": 0, "o": 0, "open_r": 0.0}
+            continue
         times = [int(x.timestamp()) for x in df.time]
         z = sl = o = 0
         open_r = 0.0
@@ -795,7 +752,10 @@ def paper_stats(dfs, blocks_all, entry_fn=entry_check, tag="", filter_fn=None):
                 continue
             long_ = b["kind"] == "long"
             if not filter_fn(times[j] + mins * 60, long_):
-                continue   # Statistik nur in der erlaubten Richtung (Trend bzw. Struktur)
+                continue   # Statistik nur in der erlaubten Richtung (H1-Struktur zum Einstiegszeitpunkt)
+            t_imp = int(df.iloc[b["i"]].time.timestamp())
+            if h1_bezug(b, blocks_all["H1"], t_imp, t_ref=times[j]) is None:
+                continue   # Video-Regel: ohne H1-Bezug kein Trade
             price = float(df.iloc[j].close)
             stop = b["lo"] if long_ else b["hi"]
             risk = abs(price - stop)
@@ -1177,7 +1137,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 icon = "🟢" if long_ else "🔴"
                 sw = sweep_info(df, b, levels, "letzten 4 Std." if tf == "M5" else "letzten 2 Tage")
                 tg(alert_msg(name_disp, tf, icon, f"🆕 Neuer {'Long' if long_ else 'Short'}-Orderblock",
-                             dec, b, trend, sw, extra=[bezug_zeile(bez, dec)] if bez else ()),
+                             dec, b, trend, sw, extra=[bezug_zeile(bez, b, dec)] if bez else ()),
                    chart_link(key, tf, b))
                 state[skey] = now.timestamp()
 
@@ -1207,7 +1167,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
             sw = sweep_info(df_m5, b, levels, "letzten 4 Std.")
             tg(alert_msg(name_disp, "M5", icon,
                          f"🆕 Neuer {'Long' if long_ else 'Short'}-Orderblock (nur Anzeige)",
-                         dec, b, trend, sw, extra=[bezug_zeile(bez, dec)]), chart_link(key, "M5", b))
+                         dec, b, trend, sw, extra=[bezug_zeile(bez, b, dec)]), chart_link(key, "M5", b))
             state[skey] = now.timestamp()
 
         # ---- Antest-Meldungen ----
@@ -1236,7 +1196,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 icon = "🟢" if long_ else "🔴"
                 sw = sweep_info(df, b, levels, "letzten 4 Std." if tf == "M5" else "letzten 2 Tage")
                 tg(alert_msg(name_disp, tf, icon, f"🎯 {'Long' if long_ else 'Short'} angetestet",
-                             dec, b, trend, sw, extra=[bezug_zeile(bez, dec)] if bez else ()),
+                             dec, b, trend, sw, extra=[bezug_zeile(bez, b, dec)] if bez else ()),
                    chart_link(key, tf, b))
                 state[skey] = now.timestamp()
 
@@ -1275,7 +1235,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 tgt = price + risk if long_ else price - risk
                 icon = "🟢" if long_ else "🔴"
                 sw = sweep_info(df, b, levels, "letzten 4 Std." if tf == "M5" else "letzten 2 Tage")
-                extra = [f"Einstieg {price:.{dec}f}"] + ([bezug_zeile(bez, dec)] if bez else [])
+                extra = [f"Einstieg {price:.{dec}f}"] + ([bezug_zeile(bez, b, dec)] if bez else [])
                 tg(alert_msg(name_disp, tf, icon, f"📍 {'Long' if long_ else 'Short'} Einstieg",
                              dec, b, trend, sw,
                              extra=extra,
@@ -1323,13 +1283,6 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
     except Exception as e:
         print(name, "EMA-Statistik-Fehler:", e)
         ema_trades = []
-
-    # Struktur-Variante: gleicher Einstieg wie die Hauptregel, nur die Richtung kommt aus der 1H-Struktur
-    try:
-        _, struk_trades = paper_stats(dfs, blocks, tag="struk", filter_fn=struktur_filter(h1c))
-    except Exception as e:
-        print(name, "Struktur-Statistik-Fehler:", e)
-        struk_trades = []
 
     # ---- App-Daten ----
     above = [l for l in levels if l["p"] > last]
@@ -1387,20 +1340,12 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
             frames["D"] = d1
     except Exception as e:
         print(name, "D-Anzeige-Fehler:", e)
-    # LTF-Statistiktest: H1-Zone, Bestaetigung auf M5 (nur Statistik, keine Meldung)
-    try:
-        ltf_tr = ltf_trades(h1c, m5c, m5_full, blocks["H1"])
-    except Exception as e:
-        print(name, "LTF-Test-Fehler:", e)
-        ltf_tr = []
-
     return {
         "key": key, "name": name, "epic": epic, "dec": dec, "trend": trend, "trends": trends,
         "struktur": struktur(h1c),
         "struktur_wechsel": struktur_wechsel(h1c),
         "price": round(float(m5_full["close"].iloc[-1]), dec), "levels": levels, "keyl": keyl, "frames": frames,
-        "stats": stats, "trades": trades, "ema_trades": ema_trades, "struk_trades": struk_trades,
-        "ltf_trades": ltf_tr,
+        "stats": stats, "trades": trades, "ema_trades": ema_trades,
     }
 
 
@@ -1452,32 +1397,6 @@ def main():
         m["ema_stats"] = e.get("stats", {})
         m["ema_trades"] = e.get("trades", [])
 
-    # LTF-Test: eigene Speicherung, nur Statistik
-    ltf_prev = {"log": prev.get("ltf_log", []), "archive": prev.get("ltf_archive", {}),
-                "log_since": prev.get("ltf_log_since")}
-    ltf_in = [{"key": m["key"], "stale": m.get("stale", False), "trades": m.get("ltf_trades", [])} for m in out]
-    try:
-        llog, larchive, lsince = merge_log(ltf_prev, ltf_in, now)
-    except Exception as e:
-        print("LTF-Log-Fehler:", e)
-        llog, larchive, lsince = ltf_prev["log"], ltf_prev["archive"], ltf_prev["log_since"]
-    for m, e in zip(out, ltf_in):
-        m["ltf_stats"] = e.get("stats", {})
-        m["ltf_trades"] = e.get("trades", [])
-
-    # Struktur-Variante: eigene Speicherung, nur Statistik (kein Alarm, keine Order)
-    struk_prev = {"log": prev.get("struk_log", []), "archive": prev.get("struk_archive", {}),
-                  "log_since": prev.get("struk_log_since")}
-    struk_in = [{"key": m["key"], "stale": m.get("stale", False), "trades": m.get("struk_trades", [])} for m in out]
-    try:
-        slog, sarchive, ssince = merge_log(struk_prev, struk_in, now)
-    except Exception as e:
-        print("Struktur-Log-Fehler:", e)
-        slog, sarchive, ssince = struk_prev["log"], struk_prev["archive"], struk_prev["log_since"]
-    for m, e in zip(out, struk_in):
-        m["struk_stats"] = e.get("stats", {})
-        m["struk_trades"] = e.get("trades", [])
-
     # Langzeit-Statistik (stats_long.py, eigener taeglicher Lauf): ersetzt die Zaehler, wenn vorhanden und passend.
     # Die Testtrade-Listen bleiben wie bisher aus dem 14-Tage-Speicher. Alarme haengen nicht daran.
     long = load_long()
@@ -1489,17 +1408,12 @@ def main():
             if x:
                 m["stats"] = x["stats"]
                 m["ema_stats"] = x["ema_stats"]
-                m["ltf_stats"] = x["ltf_stats"]
-                if "struk_stats" in x:
-                    m["struk_stats"] = x["struk_stats"]
         long_meta = {"computed": long.get("computed"), "days": long.get("days")}
 
     with open("docs/data.json", "w") as f:
         json.dump({"updated": now.isoformat(), "stats_rule": STATS_RULE, "markets": out, "log": log,
                    "archive": archive, "log_since": since,
                    "ema_log": elog, "ema_archive": earchive, "ema_log_since": esince,
-                   "ltf_log": llog, "ltf_archive": larchive, "ltf_log_since": lsince,
-                   "struk_log": slog, "struk_archive": sarchive, "struk_log_since": ssince,
                    "stats_long": long_meta},
                   f, separators=(",", ":"))
     save_state(state)

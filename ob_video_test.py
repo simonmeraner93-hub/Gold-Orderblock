@@ -53,14 +53,31 @@ def bezug_tests():
           S.h1_bezug(b5, [h1_block(inv=2500)], 2000) is not None)
     check("Einstieg nach Bruch des H1-Blocks: kein Bezug",
           S.h1_bezug(b5, [h1_block(inv=2500)], 2000, t_ref=2600) is None)
-    check("M5-Zone ausserhalb der H1-Zone: kein Bezug",
-          S.h1_bezug(m5_block(lo=103.0, hi=104.0), [h], 2000) is None)
+    check("Lage Long: M5 darueber (ganz oberhalb der H1-Zone): Bezug",
+          S.h1_bezug(m5_block(lo=102.5, hi=103.5), [h], 2000) is not None)
+    check("Lage Long: M5 ganz darunter: kein Bezug",
+          S.h1_bezug(m5_block(lo=98.0, hi=99.5), [h], 2000) is None)
+    check("Lage Long: M5 ragt unten aus der H1-Zone: kein Bezug",
+          S.h1_bezug(m5_block(lo=99.0, hi=101.0), [h], 2000) is None)
+    hs = h1_block(kind="short")
+    check("Lage Short: M5 darunter: Bezug",
+          S.h1_bezug(m5_block(kind="short", lo=98.0, hi=99.5), [hs], 2000) is not None)
+    check("Lage Short: M5 darueber: kein Bezug",
+          S.h1_bezug(m5_block(kind="short", lo=102.5, hi=103.5), [hs], 2000) is None)
+    check("Lage Short: M5 ragt oben aus der H1-Zone: kein Bezug",
+          S.h1_bezug(m5_block(kind="short", lo=101.0, hi=103.0), [hs], 2000) is None)
+    check("Lage: M5 in der H1-Zone: Bezug (Long und Short)",
+          S.h1_bezug(m5_block(kind="short"), [hs], 2000) is not None
+          and S.h1_bezug(m5_block(), [h], 2000) is not None)
+    zeile = S.bezug_zeile(h, m5_block(lo=102.5, hi=103.5), 2)
+    check("Telegram-Zeile nennt die Lage 'M5 darüber'", zeile.endswith("M5 darüber") and "Bezug H1 Long-OB 100.00 bis 102.00" in zeile)
+    check("Telegram-Zeile: 'M5 in der H1-Zone'", S.bezug_zeile(h, m5_block(), 2).endswith("M5 in der H1-Zone"))
     check("falsche Richtung: kein Bezug", S.h1_bezug(m5_block(kind="short"), [h], 2000) is None)
     check("H1 ohne FVG: kein Bezug", S.h1_bezug(b5, [h1_block(fvg=False)], 2000) is None)
     check("H1 nicht angrenzend: kein Bezug", S.h1_bezug(b5, [h1_block(adj=False)], 2000) is None)
     second = h1_block(lo=101.0, hi=103.0, touch=1200)
     check("erster H1-Block passt nicht, zweiter passt: zweiter wird genommen",
-          S.h1_bezug(b5, [h1_block(lo=50.0, hi=51.0), second], 2000) is second)
+          S.h1_bezug(b5, [h1_block(lo=150.0, hi=151.0), second], 2000) is second)
 
 
 # ---------- 2. Trend ----------
@@ -200,6 +217,7 @@ def tf_von(text):
 def gesamt_tests():
     zaehler = {"M5": 0, "H1": 0, "M5-mit-Bezug": 0, "Einstieg-M5": 0}
     fehler_lauf = []
+    trades_bezug = 0
     for seed in range(1, 13):
         try:
             m, msgs = lauf(seed)
@@ -221,6 +239,12 @@ def gesamt_tests():
         check(f"seed {seed}: keine Frueh-Einstiege", not any("Früh-Einstieg" in t for t in msgs))
         check(f"seed {seed}: Trend in jeder Meldung klar (✓, nie ?)",
               all("Trend ✓" in t for t in msgs))
+        check(f"seed {seed}: Statistik nur auf M5, H1-Spalte bei 0",
+              m["stats"]["H1"] == {"z": 0, "s": 0, "o": 0, "open_r": 0.0}
+              and all(t["tf"] == "M5" for t in m["trades"]) and all(t["tf"] == "M5" for t in m["ema_trades"]))
+        check(f"seed {seed}: Trades haben Ergebnis ziel/stop/offen mit R 1,0 / -1,0",
+              all((t["res"], t["r"]) in (("ziel", 1.0), ("stop", -1.0)) or t["res"] == "offen" for t in m["trades"]))
+        trades_bezug += len(m["trades"])
         anzahl_m5_app = len(m["frames"]["M5"]["blocks"]) + len(m["frames"]["M5"]["day"])
         check(f"seed {seed}: App zeigt M5-Blöcke weiter (ohne Telegram-Filter)", anzahl_m5_app >= 0 and "M5" in m["frames"])
     for f in fehler_lauf:
@@ -230,10 +254,14 @@ def gesamt_tests():
 
     # Gegenprobe: ohne H1-Bezug duerfen keine M5-Meldungen kommen
     gegen = 0
+    gegen_trades = 0
     for seed in range(1, 4):
-        _, msgs = lauf(seed, ohne_bezug=True)
+        m, msgs = lauf(seed, ohne_bezug=True)
         gegen += sum(1 for t in msgs if tf_von(t) == "M5")
+        gegen_trades += len(m["trades"]) + len(m["ema_trades"])
     check("Gegenprobe ohne H1-Bezug: keine einzige M5-Meldung", gegen == 0)
+    check("Gegenprobe ohne H1-Bezug: keine einzige Statistik-Trade", gegen_trades == 0)
+    print("Statistik-Trades mit Bezug ueber alle Testlaeufe:", trades_bezug)
 
     print("Zaehler ueber alle Testlaeufe:", zaehler)
     check("Positivprobe: mindestens eine M5-Meldung mit H1-Bezug vorhanden",
