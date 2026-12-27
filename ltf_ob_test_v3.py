@@ -77,7 +77,7 @@ def run_market(h1, m5, spread):
     trades = []
     if len(h1) < 61 or len(m5) < 2:
         return trades, fun
-    tr = sc.trend_series(h1)
+    tr = sc.trend_series_ema(h1)
     h1_t = [int(x.timestamp()) for x in h1.time]
     m5_t = [int(x.timestamp()) for x in m5.time]
     blocks_h1 = sc.find_blocks(h1)

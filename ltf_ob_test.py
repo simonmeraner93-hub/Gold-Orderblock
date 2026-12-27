@@ -68,7 +68,7 @@ def run_market(h1, m5, spread):
     trades = []
     if len(h1) < 61 or len(m5) < 2:
         return trades, fun
-    tr = sc.trend_series(h1)
+    tr = sc.trend_series_ema(h1)
     h1_t = [int(x.timestamp()) for x in h1.time]
     m5_t = [int(x.timestamp()) for x in m5.time]
     blocks_h1 = sc.find_blocks(h1)
@@ -102,7 +102,7 @@ def run_market(h1, m5, spread):
             if stufe < 2:
                 fun["Bestaetigung auf M5"] += 1
                 stufe = 2
-            if not sc.trend_ok(tr, h1_t, m5_t[j] + 300, long_):
+            if not sc.trend_ok_ema(tr, h1_t, m5_t[j] + 300, long_):
                 continue
             price = float(m5["close"].iloc[j])
             stop = mlo if long_ else mhi
