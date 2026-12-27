@@ -29,11 +29,12 @@ SWING = 10
 SHOW = 150
 HIST_TAGE = 3   # Nur Anzeige: gueltige und angetestete Blöcke so viele Tage vor heute stehen in der App (keine Meldung, keine Statistik)
 WINDOW_MIN = 30
-STATS_RULE = "h1-trend"   # Version der Statistikregel (nur Trendrichtung). Aendert sie sich, baut sich die Statistik neu auf
+STATS_RULE = "h1-struktur"   # Version der Statistikregel (Richtung aus der 1H-Struktur, Video-Regel). Aendert sie sich, baut sich die Statistik neu auf
 LOG_KEEP_DAYS = 14   # so lange bleiben einzelne Testtrades in data.json, danach nur noch als Zaehler im Archiv
 STATE_FILE = "sent.json"
 LONG_FILE = "docs/stats_long.json"   # Langzeit-Statistik, erzeugt von stats_long.py (eigener taeglicher Lauf)
-ENTRY_ALERT_TF = {"H1"}   # Einstieg-Meldungen nur auf H1. M5-Einstiege waren im Backtest negativ (16.11.)
+ENTRY_ALERT_TF = {"M5"}   # Einstieg-Meldungen nur auf M5 und nur mit H1-Bezug (Video: H1 ist die Karte, M5 das Signal)
+FRUEH_ALERT_TF = set()    # Frueh-Einstieg steht nicht im Video. Aus.
 LTF_RR = 1.5              # Ziel des LTF-Statistiktests (bestes Ergebnis im Backtest)
 LTF_BARS = 48 * 12        # M5-Kerzen, in denen die LTF-Bestaetigung nach dem H1-Impuls kommen darf (48 Std.)
 SESSIONS = [("Asien", 0, 7), ("London", 7, 13), ("New York", 13, 21)]
@@ -616,7 +617,13 @@ def engulfing_check(df, times, b, tf):
 
 
 def trend_series(h1):
-    """Trend je H1-Kerze, gleiche Regel wie get_trend (EMA20/EMA50 und Schlusskurs). 1 long, -1 short, 0 neutral."""
+    """Trend je H1-Kerze nach der 1H-Struktur (siehe struktur_verlauf). 1 long, -1 short, 0 neutral.
+    Video-Regel: Der Trend ist die H1-Struktur, nicht mehr EMA 20/50."""
+    return struktur_richtung(h1)
+
+
+def trend_series_ema(h1):
+    """Alter Trend (EMA 20/50 und Schlusskurs), nur fuer die aelteren Backtests ltf_ob_test*.py. Nicht im Bot."""
     c = h1["close"]
     e20 = c.ewm(span=20, adjust=False).mean()
     e50 = c.ewm(span=50, adjust=False).mean()
@@ -626,19 +633,57 @@ def trend_series(h1):
     return t
 
 
-def in_trend(kind, trend):
-    """Einstieg nur in Richtung des H1-Trends; bei neutralem Trend in beide Richtungen."""
-    return trend == "neutral" or kind == trend
-
-
-def trend_ok(tr, h1_open, t_close, long_):
-    """Wie in_trend, aber zum Zeitpunkt t_close (Unix-Sekunden) der Einstiegskerze. Massgeblich ist die zuletzt
-    abgeschlossene H1-Kerze, damit nichts aus der Zukunft einfliesst. tr: trend_series, h1_open: H1-Startzeiten."""
+def trend_ok_ema(tr, h1_open, t_close, long_):
+    """Alte Regel (neutral erlaubt beide Richtungen), nur fuer ltf_ob_test*.py. Nicht im Bot."""
     q = bisect.bisect_right(h1_open, t_close - 3600) - 1
     if q < 0:
         return False
     v = int(tr[q])
     return v == 0 or v == (1 if long_ else -1)
+
+
+def in_trend(kind, trend):
+    """Video-Regel (Pflicht): Einstieg nur in Richtung eines klaren H1-Trends. Neutral heisst kein Einstieg."""
+    return kind == trend
+
+
+def trend_ok(tr, h1_open, t_close, long_):
+    """Wie in_trend, aber zum Zeitpunkt t_close (Unix-Sekunden) der Einstiegskerze. Massgeblich ist die zuletzt
+    abgeschlossene H1-Kerze, damit nichts aus der Zukunft einfliesst. tr: trend_series, h1_open: H1-Startzeiten.
+    Neutral (0) erlaubt keinen Trade."""
+    q = bisect.bisect_right(h1_open, t_close - 3600) - 1
+    if q < 0:
+        return False
+    return int(tr[q]) == (1 if long_ else -1)
+
+
+def h1_bezug(b5, blocks_h1, t_imp, t_ref=None):
+    """Video-Regel: Ein M5-Orderblock zaehlt nur, wenn vorher ein H1-Orderblock gleicher Richtung angetestet wurde
+    und gehalten hat, und der M5-Block sich darauf bezieht.
+    t_imp: Startzeit der Impulskerze des M5-Blocks (Unix-Sekunden). Der H1-Antest muss davor liegen, und die
+    Zonen muessen sich ueberlappen. t_ref: Zeit des Ereignisses (Block, Antest oder Einstieg). Der H1-Block darf
+    bis dahin nicht ungueltig geworden sein. Gibt den H1-Block zurueck oder None."""
+    if t_ref is None:
+        t_ref = t_imp
+    for hb in blocks_h1:
+        if hb["kind"] != b5["kind"] or not hb["adj"]:
+            continue
+        if not (hb["fvg_known"] and hb["fvg"]):
+            continue
+        if hb["touch_t"] is None or hb["touch_t"] > t_imp:
+            continue   # H1 muss vorher angetestet sein
+        if hb["inv_t"] is not None and hb["inv_t"] <= t_ref:
+            continue   # H1 ist bis zum Ereignis nicht gehalten worden
+        if not (b5["lo"] <= hb["hi"] and b5["hi"] >= hb["lo"]):
+            continue   # M5-Block liegt nicht in der H1-Zone: keine Beziehung
+        return hb
+    return None
+
+
+def bezug_zeile(hb, dec):
+    """Zeile in der Telegram-Nachricht eines M5-Signals: auf welchen H1-Block es sich bezieht."""
+    art = "Long" if hb["kind"] == "long" else "Short"
+    return f"Bezug H1 {art}-OB {hb['lo']:.{dec}f} bis {hb['hi']:.{dec}f}: angetestet, gehalten"
 
 
 def ltf_confirm(m5, start, zlo, zhi, long_):
@@ -1055,8 +1100,9 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
     m5c = m5_full.iloc[:-1].reset_index(drop=True)
     if len(h1c) < 60 or len(m5c) < 60:
         raise RuntimeError("zu wenige Kerzen")
-    trend = get_trend(h1c)
-    # Trend auf 4H und 1D nur zur Anzeige (die Einstiegsregel nutzt weiter den H1-Trend)
+    # Video-Regel: der H1-Trend ist die 1H-Struktur (letzter Swing-Bruch). Neutral = kein Einstieg.
+    trend = struktur(h1c)["richtung"]
+    # Trend auf 4H und 1D nur zur Anzeige (EMA-Trend wie bisher)
     trends = {"H1": trend}
     d1_full = None   # Tageskerzen fuer den D-Reiter (werden hier schon fuer den Trend geholt)
     for tfn, res in (("H4", "HOUR_4"), ("D1", "DAY")):
@@ -1114,6 +1160,12 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                     continue
                 if not in_trend(b["kind"], trend):
                     continue   # Gegen-Trend-Blöcke werden nicht gemeldet
+                bez = None
+                if tf == "M5":
+                    # Video-Regel: M5-Meldungen nur, wenn sich der Block auf einen angetesteten, gehaltenen H1-Block bezieht
+                    bez = h1_bezug(b, blocks["H1"], int(df.iloc[b["i"]].time.timestamp()))
+                    if bez is None:
+                        continue
                 if _dublette(b, blocks[tf]):
                     continue
                 skey = f"{epic}-{tf}-{b['kind']}-{b['t']}"
@@ -1125,7 +1177,8 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 icon = "🟢" if long_ else "🔴"
                 sw = sweep_info(df, b, levels, "letzten 4 Std." if tf == "M5" else "letzten 2 Tage")
                 tg(alert_msg(name_disp, tf, icon, f"🆕 Neuer {'Long' if long_ else 'Short'}-Orderblock",
-                             dec, b, trend, sw), chart_link(key, tf, b))
+                             dec, b, trend, sw, extra=[bezug_zeile(bez, dec)] if bez else ()),
+                   chart_link(key, tf, b))
                 state[skey] = now.timestamp()
 
         # ---- Entstehungsmeldung nur fuer Anzeige-Zonen (M5, Kerzen zwischen Block und Impuls) ----
@@ -1141,6 +1194,9 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 continue
             if not in_trend(b["kind"], trend):
                 continue
+            bez = h1_bezug(b, blocks["H1"], int(df_m5.iloc[b["i"]].time.timestamp()))
+            if bez is None:
+                continue   # Video-Regel: M5-Meldungen nur mit H1-Bezug
             if _dublette(b, blocks["M5"]):
                 continue
             skey = f"{epic}-M5-{b['kind']}-{b['t']}-anzeige"
@@ -1151,7 +1207,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
             sw = sweep_info(df_m5, b, levels, "letzten 4 Std.")
             tg(alert_msg(name_disp, "M5", icon,
                          f"🆕 Neuer {'Long' if long_ else 'Short'}-Orderblock (nur Anzeige)",
-                         dec, b, trend, sw), chart_link(key, "M5", b))
+                         dec, b, trend, sw, extra=[bezug_zeile(bez, dec)]), chart_link(key, "M5", b))
             state[skey] = now.timestamp()
 
         # ---- Antest-Meldungen ----
@@ -1168,6 +1224,11 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                     continue
                 if not in_trend(b["kind"], trend):
                     continue   # Gegen-Trend-Blöcke werden nicht gemeldet
+                bez = None
+                if tf == "M5":
+                    bez = h1_bezug(b, blocks["H1"], int(df.iloc[b["i"]].time.timestamp()), t_ref=b["touch_t"])
+                    if bez is None:
+                        continue   # Video-Regel: M5-Meldungen nur mit H1-Bezug
                 skey = f"{epic}-{tf}-{b['kind']}-{b['t']}-test"
                 if skey in state:
                     continue
@@ -1175,7 +1236,8 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 icon = "🟢" if long_ else "🔴"
                 sw = sweep_info(df, b, levels, "letzten 4 Std." if tf == "M5" else "letzten 2 Tage")
                 tg(alert_msg(name_disp, tf, icon, f"🎯 {'Long' if long_ else 'Short'} angetestet",
-                             dec, b, trend, sw), chart_link(key, tf, b))
+                             dec, b, trend, sw, extra=[bezug_zeile(bez, dec)] if bez else ()),
+                   chart_link(key, tf, b))
                 state[skey] = now.timestamp()
 
         # ---- Einstieg-Meldungen (Bestaetigungskerze nach dem Antest, nur Signal, keine Order) ----
@@ -1195,6 +1257,12 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 j = entry_check(df, times, b, tf)
                 if j is None or times[j] + mins * 60 < cutoff.timestamp():
                     continue
+                bez = None
+                if tf == "M5":
+                    # Video-Regel: Einstieg auf M5 nur mit H1-Bezug; der H1-Block darf bis zum Einstieg nicht gebrochen sein
+                    bez = h1_bezug(b, blocks["H1"], int(df.iloc[b["i"]].time.timestamp()), t_ref=times[j])
+                    if bez is None:
+                        continue
                 skey = f"{epic}-{tf}-{b['kind']}-{b['t']}-entry"
                 if skey in state:
                     continue
@@ -1207,16 +1275,17 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
                 tgt = price + risk if long_ else price - risk
                 icon = "🟢" if long_ else "🔴"
                 sw = sweep_info(df, b, levels, "letzten 4 Std." if tf == "M5" else "letzten 2 Tage")
+                extra = [f"Einstieg {price:.{dec}f}"] + ([bezug_zeile(bez, dec)] if bez else [])
                 tg(alert_msg(name_disp, tf, icon, f"📍 {'Long' if long_ else 'Short'} Einstieg",
                              dec, b, trend, sw,
-                             extra=[f"Einstieg {price:.{dec}f}"],
+                             extra=extra,
                              headline=f"🚨🚨 {tf} EINSTIEG 🚨🚨"), chart_link(key, tf, b))
                 state[skey] = now.timestamp()
 
         # ---- Frueh-Meldungen (gruene Kerze in den Block, dann gleich grosse rote Kerze; nur Signal) ----
         for tf, (df, full_tf, mins) in dfs.items():
-            if tf not in ENTRY_ALERT_TF:
-                continue   # M5-Einstiege nur noch als Statistik, keine Meldung
+            if tf not in FRUEH_ALERT_TF:
+                continue   # Frueh-Einstieg steht nicht im Video: keine Meldung
             times = [int(x.timestamp()) for x in df.time]
             for b in blocks[tf]:
                 if b["status"] != "angetestet" or b["touch_t"] is None:
