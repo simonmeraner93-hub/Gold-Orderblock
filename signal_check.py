@@ -272,12 +272,14 @@ def _fvg_size(df, i, kind):
     return max(0.0, float(df.iloc[i - 1].low - df.iloc[i + 1].high))
 
 
-def _fvg_find(df, k, i, kind, min_size):
+def _fvg_find(df, k, i, kind, min_size, nur=None):
     """FVG (Luecke zwischen der Kerze davor und der Kerze danach) um die Impulskerze i
     oder um eine Kerze zwischen Block k und Impuls i (z.B. 1. und 3. gruene Kerze, Mitte = 2.).
     Zuerst die Impulskerze, dann rueckwaerts bis zur Kerze direkt nach dem Block.
+    nur=j: es wird nur die Mitte j geprueft (Orderblock-Regel: die Luecke beginnt an der Block-Kerze).
     Gibt (Mitte, Groesse) zurueck oder None."""
-    for j in [i] + list(range(i - 1, k, -1)):
+    kandidaten = [nur] if nur is not None else [i] + list(range(i - 1, k, -1))
+    for j in kandidaten:
         if j - 1 < 0 or j + 1 >= len(df):
             continue
         if kind == "long":
@@ -395,7 +397,8 @@ def find_blocks(df, loose=False, strong=None, neutral_k=False, swing=None):
         if known:
             avg_b = float(body.iloc[max(0, i - 20):i].mean())
             # Zwischenkerzen nur bei Gruppen direkt am Block (adj); sonst nur die Impulskerze selbst
-            found = _fvg_find(df, k if adj else i - 1, i, kind, FVG_MIN * avg_b)
+            # Orderblock-Regel: die FVG beginnt an der Block-Kerze k (Mitte = k+1; bei Einzelkerze die Impulskerze)
+            found = _fvg_find(df, k, i, kind, FVG_MIN * avg_b, nur=k + 1)
             if found:
                 fj = found[0]
                 fvg = True
@@ -854,7 +857,7 @@ def zone_out(b, df, times, levels, unit2, tf, trend, dec):
         "kind": b["kind"], "lo": round(b["lo"], dec), "hi": round(b["hi"], dec),
         "t": b["t"], "status": b["status"], "touch_t": b["touch_t"], "inv_t": b["inv_t"],
         "bos_t": b.get("bos_t"),
-        "fvg": "ja" if b["fvg"] else "offen",
+        "fvg": "ja" if b["fvg"] else ("nein" if b["fvg_known"] else "offen"),
         "with": trend == "neutral" or b["kind"] == trend,
         "visits": [{"t": v["t"], "in": v["in"]} for v in b["visits"][:10]],
         "n_visits": b["n_visits"],
@@ -985,7 +988,7 @@ def hist_blocks(blocks, day_start, tf):
     Nur für die Anzeige: Telegram kann sich auf solche Blöcke beziehen (z. B. Antest heute eines Blocks von gestern)."""
     lo = day_start - HIST_TAGE * 86400
     return [b for b in blocks if lo <= b["t"] < day_start and b["status"] != "ungueltig"
-            and (b["adj"] or not ADJACENT) and (b["fvg"] or not b["fvg_known"] or tf == "H1")]
+            and (b["adj"] or not ADJACENT) and (b["fvg"] or not b["fvg_known"])]
 
 
 def m15_frame(h, epic, levels, trend, dec, now, day_start):
@@ -1300,7 +1303,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
         vis = [b for b in show_blocks[tf]
                if b["t"] >= first_t and b["status"] != "ungueltig"
                and (b["adj"] or not ADJACENT)
-               and (b["fvg"] or not b["fvg_known"] or tf == "H1")]
+               and (b["fvg"] or not b["fvg_known"])]
         times = [int(x.timestamp()) for x in df.time]
         unit2 = "letzten 4 Std." if tf == "M5" else "letzten 2 Tage"
         zones = [zone_out(b, df, times, levels, unit2, tf, trend, dec) for b in vis]
@@ -1313,7 +1316,7 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
         } for r in src.itertuples()]
         # alle gültigen Zonen seit Tagesbeginn (gleiche Filter wie oben), auch ungültige gedämpft, für die Tagesansicht
         day_zones = [zone_out(b, df, times, levels, unit2, tf, trend, dec) for b in show_blocks[tf]
-                     if b["t"] >= day_start and (b["adj"] or not ADJACENT) and (b["fvg"] or not b["fvg_known"] or tf == "H1")]
+                     if b["t"] >= day_start and (b["adj"] or not ADJACENT) and (b["fvg"] or not b["fvg_known"])]
         # gültige Zonen der HIST_TAGE Tage davor, mit Kennzeichen hist: App-Fußzeile, Chart und Zonenregeln nutzen sie, die Testtrades nicht
         day_zones += [dict(zone_out(b, df, times, levels, unit2, tf, trend, dec), hist=True)
                       for b in hist_blocks(show_blocks[tf], day_start, tf)]
@@ -1321,7 +1324,8 @@ def process_market(h, state, now, cutoff, notify_ok, key, name, cands, dec, step
         anzeige = []
         if tf == "M5":
             anzeige = [anzeige_out(b, dec, trend) for b in show_blocks[tf]
-                       if not b["adj"] and b["status"] != "ungueltig" and b["t"] >= first_t]
+                       if not b["adj"] and b["status"] != "ungueltig" and b["t"] >= first_t
+                       and (b["fvg"] or not b["fvg_known"])]
             anzeige += [dict(anzeige_out(b, dec, trend), art="impuls") for b in impuls
                         if b["status"] != "ungueltig" and b["t"] >= first_t]
         frames[tf] = {"candles": candles, "blocks": zones, "day": day_zones, "day_start": day_start,
