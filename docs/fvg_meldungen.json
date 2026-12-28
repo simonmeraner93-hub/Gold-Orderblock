@@ -1,7 +1,10 @@
 {
  "zonen": {
+  "gold|4H|-1|1798444800": "offen",
   "gold|H1|-1|1798430400": "gebrochen",
-  "gold|H1|1|1798437600": "offen",
-  "us100|H1|-1|1798419600": "gehalten"
+  "gold|H1|1|1798437600": "gebrochen",
+  "us100|4H|-1|1798444800": "offen",
+  "us100|H1|-1|1798419600": "gehalten",
+  "us100|H1|-1|1798448400": "gebrochen"
  }
 }
