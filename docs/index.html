@@ -837,7 +837,7 @@ function checklist(b,m){
     ["Liquidity-Sweep", b.sweep?"y":"n", b.sweep?b.sweep:"nicht gefunden"],
     ["H1-Trend", tr===null?"q":(tr?"y":"n"), tr===null?"kein klarer Trend":(tr?"mit dem Trend":"gegen den Trend")],
     ["Trendwechsel (1H)", w?(w.richtung===b.kind?"y":"n"):"o", !w?"noch kein Wechsel":(w.richtung==="long"?"▲ Long":"▼ Short")+" seit "+tm(w.t)+(w.richtung===b.kind?" · in Zonenrichtung":" · gegen die Zone")],
-    ["FVG", b.fvg==="ja"?"y":"q", b.fvg==="ja"?"vorhanden":"noch nicht bekannt"],
+    ["FVG", b.fvg==="ja"?"y":(b.fvg==="nein"?"n":"q"), b.fvg==="ja"?"vorhanden":(b.fvg==="nein"?"kein FVG am Block":"noch nicht bekannt")],
     ["Bestätigung", b.conf_t?"y":"o", b.conf_t?tm(b.conf_t):(b.touch_t?"noch offen":"–")],
     ["Engulfing", b.eng_t?"y":"o", b.eng_t?(b.kind==="long"?"bullisch":"bärisch")+" "+tm(b.eng_t):(b.touch_t?"noch nicht":"–")]
   ];
@@ -883,7 +883,7 @@ function list(){
     const zst=b.status==="ungueltig"?"ungültig":b.n_visits?b.n_visits+"× berührt":"unberührt";
     return '<div class="zi '+b.kind+(b.with?'':' ag')+'" data-zk="'+b.kind+'-'+b.t+'"><div class="h"><span><b>'+(L?'▲ Long':'▼ Short')+'</b> <span class="r">'+fx(b.lo,m)+' – '+fx(b.hi,m)+'</span></span><span class="st '+(b.n_visits?"an":"")+'">'+zst+'</span></div>'+
       '<div class="meta">'+tm(b.t)+'</div>'+
-      '<div class="chips"><span>'+(b.fvg==="ja"?"FVG ✓":"FVG ?")+'</span><span>'+(b.with?"mit dem Trend":"gegen den Trend")+'</span></div>'+checklist(b,m)+pt+'</div>';
+      '<div class="chips"><span>'+(b.fvg==="ja"?"FVG ✓":(b.fvg==="nein"?"kein FVG":"FVG ?"))+'</span><span>'+(b.with?"mit dem Trend":"gegen den Trend")+'</span></div>'+checklist(b,m)+pt+'</div>';
   };
   const aktiv=rows.filter(x=>!zu(x)), erledigt=rows.filter(zu);
   $("list").innerHTML='<div class="zsec">Aktiv · '+aktiv.length+'</div>'+
@@ -936,7 +936,7 @@ function zoneDetail(){
     '<div class="zdr">'+fx(b.lo,m)+' – '+fx(b.hi,m)+' · '+st+'</div>'+
     '<div class="zdr" style="color:#f59e0b">'+liqText(m,SEL.tf,b)+'</div>'+
     '<div class="sec2">Verlauf</div><div class="tl">'+ev.map(e=>'<div><span class="tt">'+tm(e.t)+'</span>'+e.s+'</div>').join("")+'</div>'+
-    '<div class="chips"><span>'+(b.fvg==="ja"?"FVG ✓":"FVG ?")+'</span><span>'+(b.with?"mit dem Trend":"gegen den Trend")+'</span><span>'+(b.sweep?"Sweep ✓ "+b.sweep:"kein Sweep")+'</span></div>'+
+    '<div class="chips"><span>'+(b.fvg==="ja"?"FVG ✓":(b.fvg==="nein"?"kein FVG":"FVG ?"))+'</span><span>'+(b.with?"mit dem Trend":"gegen den Trend")+'</span><span>'+(b.sweep?"Sweep ✓ "+b.sweep:"kein Sweep")+'</span></div>'+
     checklist(b,m);
   $("zdx").addEventListener("click",()=>{SEL=null;zoneDetail();});
 }
