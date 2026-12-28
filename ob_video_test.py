@@ -270,7 +270,7 @@ def gesamt_tests():
           zaehler["M5-mit-Bezug"] >= 1)
 
 
-# ---------- 5. FVG muss an der Orderblock-Kerze beginnen ----------
+# ---------- 5. FVG am Orderblock: Zone bis zur FVG ziehen, ohne FVG kein Orderblock ----------
 
 def kerzen_oho(zeilen, start=pd.Timestamp("2026-12-01 00:00", tz="UTC")):
     """Zeilen (open, high, low, close) -> Stundenkerzen."""
@@ -279,37 +279,57 @@ def kerzen_oho(zeilen, start=pd.Timestamp("2026-12-01 00:00", tz="UTC")):
                          "low": [z[2] for z in zeilen], "close": [z[3] for z in zeilen]})
 
 
+def spiegel(zeilen):
+    """Kerzen an 200 spiegeln: Long wird zu Short (Hoch und Tief tauschen)."""
+    return [(200 - o, 200 - l, 200 - h, 200 - c) for (o, h, l, c) in zeilen]
+
+
 VORLAUF = [(100.0, 100.5, 99.5, 100.2)] * 35   # kleine Kerzen davor, Index 0..34
 BLOCK = (101.0, 101.5, 99.0, 99.5)             # Gegenkerze = Orderblock, Index 35
 IMPULS = (99.5, 106.2, 99.4, 106.0)            # starke Long-Kerze, Index 36
 
 
 def fvg_tests():
-    # a) Lücke zwischen Block-Kerze (35) und Kerze 37: FVG beginnt an der Block-Kerze
+    zeit = lambda df: [int(x.timestamp()) for x in df.time]
+
+    # a) FVG beginnt direkt an der Block-Kerze: kein Abstand, Zone bleibt wie sie ist
     df_a = kerzen_oho(VORLAUF + [BLOCK, IMPULS, (106.0, 107.2, 105.5, 107.0)])
     bl = [b for b in S.find_blocks(df_a) if b["k"] == 35 and b["kind"] == "long"]
-    check("FVG an der Block-Kerze: Orderblock gefunden", len(bl) == 1)
+    check("FVG am Block: Orderblock gefunden, FVG da", len(bl) == 1 and bl[0]["fvg"])
     if bl:
-        b = bl[0]
-        check("FVG an der Block-Kerze: fvg ja, Lücke startet an der Block-Kerze",
-              b["fvg"] and abs(b["fvg_lo"] - 101.5) < 1e-9 and b["fvg_t"] == int(df_a.time.iloc[35].timestamp()))
-        z = S.zone_out(b, df_a, [int(x.timestamp()) for x in df_a.time], [], "letzten 2 Tage", "H1", "long", 2)
+        check("FVG am Block: Zone unveraendert (oben 101.5)", abs(bl[0]["hi"] - 101.5) < 1e-9)
+        z = S.zone_out(bl[0], df_a, zeit(df_a), [], "letzten 2 Tage", "H1", "long", 2)
         check("App: mit FVG steht 'ja'", z["fvg"] == "ja")
 
-    # b) Fortsetzungskerze nach dem Block; Lücke erst zwischen Fortsetzungskerze und Kerze 38 (am Impuls)
-    df_b = kerzen_oho(VORLAUF + [BLOCK, (99.5, 100.0, 99.4, 99.7), (99.7, 106.2, 99.6, 106.0),
-                                 (106.0, 107.2, 101.0, 107.0)])
-    bl = [b for b in S.find_blocks(df_b) if b["k"] == 35 and b["kind"] == "long"]
-    check("Lücke nur am Impuls (nicht an der Block-Kerze): kein FVG", len(bl) == 1 and not bl[0]["fvg"] and bl[0]["fvg_known"])
+    # b) Loose-Block mit Fortsetzungskerze, die hoeher reicht; FVG startet darueber: Zone wird bis zur FVG gezogen
+    df_b = kerzen_oho(VORLAUF + [BLOCK, (99.5, 102.0, 99.4, 101.0), (101.0, 106.2, 100.9, 106.0),
+                                 (106.0, 107.2, 102.5, 107.0)])
+    bl = [b for b in S.find_blocks(df_b, loose=True) if b["k"] == 35 and b["kind"] == "long"]
+    check("Luecke: Orderblock bleibt erhalten", len(bl) == 1 and bl[0]["fvg"])
+    if bl:
+        check("Luecke: Zone nach oben bis zur FVG gezogen (oben 102.0, kein Abstand mehr)",
+              abs(bl[0]["hi"] - 102.0) < 1e-9 and abs(bl[0]["fvg_lo"] - 102.0) < 1e-9)
 
-    # c) Zustände für die App: ja / nein (geprüft, keins) / offen (noch nicht bekannt)
+    # c) Short-Spiegel von b: Zone nach unten bis zur FVG
+    df_c = kerzen_oho(spiegel(VORLAUF + [BLOCK, (99.5, 102.0, 99.4, 101.0), (101.0, 106.2, 100.9, 106.0),
+                                         (106.0, 107.2, 102.5, 107.0)]))
+    bl = [b for b in S.find_blocks(df_c, loose=True) if b["k"] == 35 and b["kind"] == "short"]
+    check("Luecke Short: Zone nach unten bis zur FVG gezogen (unten 98.0)",
+          len(bl) == 1 and abs(bl[0]["lo"] - 98.0) < 1e-9 and abs(bl[0]["fvg_hi"] - 98.0) < 1e-9)
+
+    # d) keine Luecke, keine FVG: kein FVG, bekannt -> 'nein'
+    df_d = kerzen_oho(VORLAUF + [BLOCK, IMPULS, (106.0, 107.2, 100.0, 107.0)])
+    bl = [b for b in S.find_blocks(df_d) if b["k"] == 35 and b["kind"] == "long"]
+    check("ohne FVG: Block da, fvg nein, bekannt", len(bl) == 1 and not bl[0]["fvg"] and bl[0]["fvg_known"])
     if bl:
-        z = S.zone_out(bl[0], df_b, [int(x.timestamp()) for x in df_b.time], [], "letzten 2 Tage", "H1", "long", 2)
+        z = S.zone_out(bl[0], df_d, zeit(df_d), [], "letzten 2 Tage", "H1", "long", 2)
         check("App: ohne FVG steht 'nein' (nicht mehr '?')", z["fvg"] == "nein")
-    df_c = kerzen_oho(VORLAUF + [BLOCK, IMPULS])   # Impuls ist die letzte Kerze: FVG noch nicht bekannt
-    bl = [b for b in S.find_blocks(df_c) if b["k"] == 35 and b["kind"] == "long"]
+
+    # e) Impuls ist die letzte Kerze: FVG noch nicht bekannt -> 'offen'
+    df_e = kerzen_oho(VORLAUF + [BLOCK, IMPULS])
+    bl = [b for b in S.find_blocks(df_e) if b["k"] == 35 and b["kind"] == "long"]
     if bl:
-        z = S.zone_out(bl[0], df_c, [int(x.timestamp()) for x in df_c.time], [], "letzten 2 Tage", "H1", "long", 2)
+        z = S.zone_out(bl[0], df_e, zeit(df_e), [], "letzten 2 Tage", "H1", "long", 2)
         check("App: ohne Folgekerze steht 'offen' (noch nicht bekannt)", z["fvg"] == "offen")
 
 

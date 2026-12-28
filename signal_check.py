@@ -272,14 +272,12 @@ def _fvg_size(df, i, kind):
     return max(0.0, float(df.iloc[i - 1].low - df.iloc[i + 1].high))
 
 
-def _fvg_find(df, k, i, kind, min_size, nur=None):
+def _fvg_find(df, k, i, kind, min_size):
     """FVG (Luecke zwischen der Kerze davor und der Kerze danach) um die Impulskerze i
     oder um eine Kerze zwischen Block k und Impuls i (z.B. 1. und 3. gruene Kerze, Mitte = 2.).
     Zuerst die Impulskerze, dann rueckwaerts bis zur Kerze direkt nach dem Block.
-    nur=j: es wird nur die Mitte j geprueft (Orderblock-Regel: die Luecke beginnt an der Block-Kerze).
     Gibt (Mitte, Groesse) zurueck oder None."""
-    kandidaten = [nur] if nur is not None else [i] + list(range(i - 1, k, -1))
-    for j in kandidaten:
+    for j in [i] + list(range(i - 1, k, -1)):
         if j - 1 < 0 or j + 1 >= len(df):
             continue
         if kind == "long":
@@ -354,6 +352,35 @@ def find_blocks(df, loose=False, strong=None, neutral_k=False, swing=None):
                     # alte Regel: Zone = ganze Gruppe (Block plus kleine Fortsetzungskerzen). Ergab zu grosse Boxen, z.B. DAX 08:20 mit 42 Punkten
                     lo = float(df.iloc[k:i].low.min())
                     hi = float(df.iloc[k:i].high.max())
+        known = i + 1 < len(df)          # Folgekerze schon geschlossen?
+        fvg = False
+        fj = None                        # Mitte der FVG: Impulskerze i oder eine Kerze zwischen Block und Impuls
+        if known:
+            avg_b = float(body.iloc[max(0, i - 20):i].mean())
+            # Zwischenkerzen nur bei Gruppen direkt am Block (adj); sonst nur die Impulskerze selbst
+            found = _fvg_find(df, k if adj else i - 1, i, kind, FVG_MIN * avg_b)
+            if found:
+                fj = found[0]
+                fvg = True
+        fl = fh = ft = None
+        filled = False
+        if known and fvg:
+            if kind == "long":
+                fl, fh = float(df.iloc[fj - 1].high), float(df.iloc[fj + 1].low)
+            else:
+                fl, fh = float(df.iloc[fj + 1].high), float(df.iloc[fj - 1].low)
+            ft = int(df.iloc[fj - 1].time.timestamp())
+            for j in range(fj + 2, len(df)):
+                if (kind == "long" and df.iloc[j].low <= fl) or (kind == "short" and df.iloc[j].high >= fh):
+                    filled = True
+                    break
+        # Zone bis zur FVG ziehen: liegt eine Luecke zwischen Block und FVG, wird die Zone bis zum FVG-Rand verlaengert
+        # (Long: nach oben bis zur Unterkante der FVG, Short: nach unten bis zur Oberkante). Die Zone schliesst dann an die FVG an.
+        if known and fvg:
+            if kind == "long" and fl > hi:
+                hi = fl
+            elif kind == "short" and fh < lo:
+                lo = fh
         status = "frisch"
         touch_j = None
         inv_t = None   # Zeit der Kerze, die die Zone ungültig gemacht hat (Ende der Zone im Chart)
@@ -391,29 +418,6 @@ def find_blocks(df, loose=False, strong=None, neutral_k=False, swing=None):
                 if not prev_touch:
                     visits.append({"t": int(c.time.timestamp()), "in": bool(lo <= c.close <= hi)})
             prev_touch = touch
-        known = i + 1 < len(df)          # Folgekerze schon geschlossen?
-        fvg = False
-        fj = None                        # Mitte der FVG: Impulskerze i oder eine Kerze zwischen Block und Impuls
-        if known:
-            avg_b = float(body.iloc[max(0, i - 20):i].mean())
-            # Zwischenkerzen nur bei Gruppen direkt am Block (adj); sonst nur die Impulskerze selbst
-            # Orderblock-Regel: die FVG beginnt an der Block-Kerze k (Mitte = k+1; bei Einzelkerze die Impulskerze)
-            found = _fvg_find(df, k, i, kind, FVG_MIN * avg_b, nur=k + 1)
-            if found:
-                fj = found[0]
-                fvg = True
-        fl = fh = ft = None
-        filled = False
-        if known and fvg:
-            if kind == "long":
-                fl, fh = float(df.iloc[fj - 1].high), float(df.iloc[fj + 1].low)
-            else:
-                fl, fh = float(df.iloc[fj + 1].high), float(df.iloc[fj - 1].low)
-            ft = int(df.iloc[fj - 1].time.timestamp())
-            for j in range(fj + 2, len(df)):
-                if (kind == "long" and df.iloc[j].low <= fl) or (kind == "short" and df.iloc[j].high >= fh):
-                    filled = True
-                    break
         result.append({
             "kind": kind, "k": k, "i": i, "lo": lo, "hi": hi, "loose": grp_loose,
             "t": int(df.iloc[k].time.timestamp()), "status": status,
