@@ -97,7 +97,7 @@ tr.pr:active td{background:var(--card2)}
   <div class="card">
     <ol class="steps">
       <li><b>Richtung:</b> Trend nach der zuletzt respektierten H1-FVG: Der Kurs tippt die Lücke an und schließt danach auf der Herkunftsseite. Bullisch: nur Long. Bärisch: nur Short. Noch keine: kein Trade.</li>
-      <li><b>Zone:</b> FVG auf 1H oder 4H in Trendrichtung. Hält sie, springt der Markt von ihr weg. Bricht sie, ist sie ungültig.</li>
+      <li><b>Zone:</b> FVG auf 1H oder 4H in Trendrichtung, ohne Docht der Mittelkerze in der Lücke (die Lücke liegt im Körper der Mittelkerze). Hält sie, springt der Markt von ihr weg. Bricht sie, ist sie ungültig.</li>
       <li><b>Dann 5M-FVGs:</b> Erst wenn eine 1H- oder 4H-FVG gehalten wurde, blendet die Seite die 5M-FVGs in Trendrichtung ein.</li>
       <li><b>Manipulation (S):</b> Auf 5M (bei 4H-Zonen auf 15M) nimmt eine Kerze kurz das Tief der letzten 10 Kerzen mit und schließt wieder darüber.</li>
       <li><b>Bestätigung (D):</b> Eine starke Kerze (Displacement) erzeugt selbst eine neue 5M-FVG.</li>
@@ -156,8 +156,10 @@ function gapsOf(cs0,tf){
   const cs=fertig(cs0,tf), s=SEC[tf], out=[];
   for(let m=1;m<cs.length-1;m++){
     const a=cs[m-1], b=cs[m+1];
-    if(b.l>a.h) out.push({tf,dir:1,lo:a.h,hi:b.l,t:a.t,known:b.t+s});
-    if(b.h<a.l) out.push({tf,dir:-1,lo:b.h,hi:a.l,t:a.t,known:b.t+s});
+    // Kein Docht der Mittelkerze in der Luecke: die Luecke muss ganz im Koerper der Mittelkerze liegen.
+    const mid=cs[m], kd=(lo,hi)=>Math.min(mid.o,mid.c)<=lo&&Math.max(mid.o,mid.c)>=hi;
+    if(b.l>a.h&&kd(a.h,b.l)) out.push({tf,dir:1,lo:a.h,hi:b.l,t:a.t,known:b.t+s});
+    if(b.h<a.l&&kd(b.h,a.l)) out.push({tf,dir:-1,lo:b.h,hi:a.l,t:a.t,known:b.t+s});
   }
   const last=cs.length?cs[cs.length-1].t:0;
   for(const g of out){
