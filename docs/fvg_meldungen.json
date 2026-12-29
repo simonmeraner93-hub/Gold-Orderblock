@@ -3,8 +3,10 @@
   "gold|4H|-1|1798444800": "offen",
   "gold|H1|-1|1798430400": "gebrochen",
   "gold|H1|1|1798437600": "gebrochen",
-  "us100|4H|-1|1798444800": "offen",
-  "us100|H1|-1|1798419600": "gehalten",
-  "us100|H1|-1|1798448400": "gebrochen"
+  "gold|H1|1|1798506000": "offen",
+  "us100|4H|-1|1798444800": "gebrochen",
+  "us100|H1|-1|1798419600": "gebrochen",
+  "us100|H1|-1|1798448400": "gebrochen",
+  "us100|H1|1|1798488000": "offen"
  }
 }
