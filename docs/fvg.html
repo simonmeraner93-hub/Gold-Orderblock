@@ -123,7 +123,7 @@ const TFS=["H1","4H","M15","M5"];
 const COL={H1:"#60a5fa",M15:"#2dd4bf","4H":"#c084fc",M5:"#fbbf24"};
 const NVIS={M5:90,M15:70,H1:60,"4H":40};
 const ZONE_AGE=72*3600;
-const ST={sel:"gold",ctf:"H1",gtf:{H1:true,"4H":true,M15:false,M5:true},liq:false,sw:true,di:true,n:60,off:0};
+const ST={sel:"gold",ctf:"H1",gtf:{H1:true,"4H":false,M15:false,M5:false},liq:false,sw:true,di:true,n:60,off:0};
 let DATA=null, FV=null, PICK=[], HITS=[], LISTE=[];
 
 const $=id=>document.getElementById(id);
@@ -509,7 +509,8 @@ cvEl.addEventListener("pointerup",e=>{
 cvEl.addEventListener("pointercancel",e=>{ tap=null; endPtr(e); });
 
 $("mk").onclick=e=>{ const b=e.target.closest(".mc"); if(b){ ST.sel=b.dataset.k; ST.off=0; ST.n=NVIS[ST.ctf]; renderAll(); } };
-$("ctf").onclick=e=>{ const b=e.target.closest(".btn"); if(b){ ST.ctf=b.dataset.tf; ST.n=NVIS[ST.ctf]; ST.off=0; renderAll(); } };
+// Chart-Zeitrahmen wählen: es werden nur die FVGs dieses Zeitrahmens gezeigt (Häkchen passen sich an)
+$("ctf").onclick=e=>{ const b=e.target.closest(".btn"); if(b){ ST.ctf=b.dataset.tf; ST.gtf={H1:ST.ctf==="H1","4H":ST.ctf==="4H",M15:ST.ctf==="M15",M5:ST.ctf==="M5"}; ST.n=NVIS[ST.ctf]; ST.off=0; renderAll(); } };
 $("gtf").onchange=e=>{ const c=e.target; if(c.dataset.g){ ST.gtf[c.dataset.g]=c.checked; draw(); renderList(); } };
 $("list").onclick=e=>{ const tr=e.target.closest("tr[data-i]"); if(!tr) return; PICK=[LISTE[+tr.dataset.i]]; draw(); zeigeAuswahl(); cvEl.scrollIntoView({behavior:"smooth",block:"center"}); };
 $("tLiq").onchange=e=>{ ST.liq=e.target.checked; draw(); };
