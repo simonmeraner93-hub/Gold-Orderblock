@@ -649,10 +649,10 @@ function draw(){
   labelsDrawn=[];
   const fr=m.frames[frame];
   // zu grosse Zonen nur im Chart ausblenden; Meldungen und Statistik bleiben.
-  // Rot (Short): hoeher als ROT_MAX_FAKTOR x typische Kerze, auf M5 seit 30.12. ohne Grenze. Gruen (Long): hoeher als 3x; 1H-Long ohne Grenze (wie auf dem TraderJe-Foto)
+  // Rot (Short): hoeher als ROT_MAX_FAKTOR x typische Kerze. Gruen (Long): hoeher als 3x; 1H-Long ohne Grenze (wie auf dem TraderJe-Foto)
   const rgs=cs.map(c=>c.h-c.l).sort((a,b)=>a-b);
   const typKerze=rgs[Math.floor(rgs.length/2)]||0;
-  const zuGross=b=>{const h=b.hi-b.lo;if(b.kind==="short")return frame==="M5"?false:h>ROT_MAX_FAKTOR*typKerze;if(frame==="H1")return false;return h>3*typKerze;};
+  const zuGross=b=>{const h=b.hi-b.lo;if(b.kind==="short")return h>ROT_MAX_FAKTOR*typKerze;if(frame==="H1")return false;return h>3*typKerze;};
   // alle gueltigen Tagesorderbloecke (seit Tagesbeginn, dazu die Zonen der Vortage) im Chart, wie bei TraderJe
   // ungueltige Zonen erscheinen nur in der Liste unter "Abgeschlossen", nicht im Chart
   // 1H: grosse Zonen werden gezeigt (wie auf dem TraderJe-Foto), und keine gueltige wird von einer aelteren verdeckt weggelassen;
