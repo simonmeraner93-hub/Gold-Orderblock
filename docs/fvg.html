@@ -67,7 +67,7 @@ tr.pr:active td{background:var(--card2)}
     <a class="btn on" href="fvg.html" style="flex:1;text-align:center;text-decoration:none;color:var(--txt)">FVG</a>
     <a class="btn" href="index.html#ha" style="flex:1;text-align:center;text-decoration:none;color:var(--txt)">Heikin-Ashi</a>
   </div>
-  <p class="note">Nur Gold und Nasdaq. Gezeigt werden nur gültige FVGs (nicht gebrochen, nicht verfallen) in Richtung des H1-Trends. Es zählen nur fertige Kerzen: die laufende Stunde ändert nichts, bis sie vorbei ist. Keine Handelsempfehlung.</p>
+  <p class="note">Nur Gold und Nasdaq. Ausgefüllt = gültige FVGs: in Richtung des H1-Trends, und gegen den Trend nur, wenn sie schon gehalten wurden. Gestrichelt = alle anderen FVGs (nicht gültig). Es zählen nur fertige Kerzen: die laufende Stunde ändert nichts, bis sie vorbei ist. Keine Handelsempfehlung.</p>
 
   <div class="sec">Märkte</div>
   <div class="mk" id="mk"></div>
@@ -97,8 +97,8 @@ tr.pr:active td{background:var(--card2)}
   <div class="card">
     <ol class="steps">
       <li><b>Richtung:</b> Trend nach der zuletzt respektierten H1-FVG: Der Kurs tippt die Lücke an und schließt danach auf der Herkunftsseite. Bullisch: nur Long. Bärisch: nur Short. Noch keine: kein Trade.</li>
-      <li><b>Zone:</b> FVG auf 1H oder 4H in Trendrichtung, ohne Docht der Mittelkerze in der Lücke (die Lücke liegt im Körper der Mittelkerze). Hält sie, springt der Markt von ihr weg. Bricht sie, ist sie ungültig.</li>
-      <li><b>Dann 5M-FVGs:</b> Erst wenn eine 1H- oder 4H-FVG gehalten wurde, blendet die Seite die 5M-FVGs in Trendrichtung ein.</li>
+      <li><b>Zone:</b> FVG auf 1H oder 4H, ohne Docht der Mittelkerze in der Lücke (die Lücke liegt im Körper der Mittelkerze). In Trendrichtung gilt sie, solange sie offen oder gehalten ist. Gegen den Trend gilt sie erst, wenn sie gehalten wurde (der Markt hat sie berührt und ist von ihr weggesprungen). Bricht sie, ist sie ungültig. Nach 72 Stunden verfällt sie, auch wenn sie gehalten wurde.</li>
+      <li><b>Dann 5M-FVGs:</b> Erst wenn eine 1H- oder 4H-FVG gehalten wurde, blendet die Seite die 5M-FVGs in deren Richtung ein.</li>
       <li><b>Manipulation (S):</b> Auf 5M (bei 4H-Zonen auf 15M) nimmt eine Kerze kurz das Tief der letzten 10 Kerzen mit und schließt wieder darüber.</li>
       <li><b>Bestätigung (D):</b> Eine starke Kerze (Displacement) erzeugt selbst eine neue 5M-FVG.</li>
       <li><b>Einstieg:</b> Limit an der Oberkante der neuen 5M-FVG. Stop unter dem Sweep-Tief. Ziel: Teil bei 1R, Rest bis 3R, oder das nächste bestätigte Hoch (mind. 1R).</li>
@@ -170,11 +170,13 @@ function gapsOf(cs0,tf){
       if(g.dir===1){ if(c.c<g.lo){g.st="gebrochen";g.end=c.t;break;} if(c.l<=g.hi) touched=true; }
       else { if(c.c>g.hi){g.st="gebrochen";g.end=c.t;break;} if(c.h>=g.lo) touched=true; }
     }
-    if(!g.st) g.st=touched?"gehalten":(g.known+ZONE_AGE<last?"verfallen":"offen");
+    // 72 Std. nach Bildung: ungebrochen und abgelaufen = verfallen, auch wenn sie vorher gehalten wurde
+    if(!g.st) g.st=g.known+ZONE_AGE<last?"verfallen":touched?"gehalten":"offen";
   }
   return out;
 }
-const gueltig=z=>z.st==="offen"||z.st==="gehalten";
+// Gueltig fuer die Richtung d (Trend): in Trendrichtung offen oder gehalten; gegen den Trend nur, wenn gehalten
+const gueltigFuer=(z,d)=>z.dir===d?(z.st==="offen"||z.st==="gehalten"):z.st==="gehalten";
 
 // Trend nach der zuletzt respektierten H1-FVG (wie fvg_strategie.py, trend_gaps).
 // Respektiert: der Kurs tippt die Luecke an (Tief erreicht die Oberkante) und schliesst danach auf der
@@ -213,16 +215,17 @@ function setup(m){
   const tr=m.trend&&m.trend!=="none"?m.trend:trendOf(fertig(candles(m,"H1"),"H1"));
   const d=tr==="long"?1:tr==="short"?-1:0;
   const hoch=[];
-  if(d) for(const tf of ["H1","4H"]) for(const z of gapsOf(candles(m,tf),tf)) if(gueltig(z)&&z.dir===d) hoch.push(z);
+  if(d) for(const tf of ["H1","4H"]) for(const z of gapsOf(candles(m,tf),tf)) if(gueltigFuer(z,d)) hoch.push(z);
   const gehalten=hoch.filter(z=>z.st==="gehalten");
   return {tr,d,hoch,gehalten,tiefer:gehalten.length>0};
 }
 
-// 5M/15M-FVGs nur, wenn eine 1H/4H-FVG gehalten wurde (dann alle gueltigen in Trendrichtung)
+// 5M/15M-FVGs nur, wenn eine 1H/4H-FVG gehalten wurde; dann die gueltigen in deren Richtung
 function tieferZonen(m,s){
   if(!s.d||!s.tiefer) return [];
+  const richt=new Set(s.gehalten.map(z=>z.dir));
   const out=[];
-  for(const tf of ["M15","M5"]) for(const z of gapsOf(candles(m,tf),tf)) if(gueltig(z)&&z.dir===s.d) out.push(z);
+  for(const tf of ["M15","M5"]) for(const z of gapsOf(candles(m,tf),tf)) if(richt.has(z.dir)&&gueltigFuer(z,s.d)) out.push(z);
   return out;
 }
 
@@ -267,9 +270,9 @@ function renderBanner(){
     return;
   }
   const word=s.d>0?"LONG":"SHORT";
-  const sub=s.d>0?"Nur bullische FVGs. Bärische ignorieren.":"Nur bärische FVGs. Bullische ignorieren.";
-  const held=s.gehalten.length?`Gehalten: ${[...new Set(s.gehalten.map(z=>z.tf))].join(" und ")}-FVG. 5M-FVGs in Trendrichtung sind jetzt eingeblendet.`:"Noch keine 1H- oder 4H-FVG gehalten. 5M-FVGs bleiben ausgeblendet.";
-  el.innerHTML=`<div class="banner ${s.d>0?"long":"short"}">${esc(m.name||m.key)}: heute nur ${word}-Setups suchen (H1-Trend ${s.tr})<small>${sub} ${held}</small></div>`;
+  const sub=s.d>0?"Bullische FVGs in Trendrichtung. Bärische nur, wenn sie gehalten sind.":"Bärische FVGs in Trendrichtung. Bullische nur, wenn sie gehalten sind.";
+  const held=s.gehalten.length?`Gehalten: ${[...new Set(s.gehalten.map(z=>z.tf+(z.dir===s.d?"":" gegen Trend")))].join(", ")}. 5M-FVGs in deren Richtung sind jetzt eingeblendet.`:"Noch keine 1H- oder 4H-FVG gehalten. 5M-FVGs bleiben ausgeblendet.";
+  el.innerHTML=`<div class="banner ${s.d>0?"long":"short"}">${esc(m.name||m.key)}: Setups für ${word} suchen (H1-Trend ${s.tr})<small>${sub} ${held}</small></div>`;
 }
 
 function renderTF(){
@@ -303,30 +306,33 @@ function draw(){
   const pad=(hi-lo)*0.05; lo-=pad; hi+=pad;
   const Y=p=>padT+(hi-p)/(hi-lo)*(H-padT-padB);
 
-  // Nur gueltige FVGs in Trendrichtung. Ohne Richtung nichts. 5M/15M nur nach einer gehaltenen 1H/4H-FVG.
+  // Gueltige FVGs ausgefuellt, alle anderen FVGs der gewaehlten Zeitrahmen gestrichelt (nicht gueltig).
   const s=setup(m);
-  const zonen=[];
-  if(s.d){
-    for(const tf of ["H1","4H"]) if(ST.gtf[tf]) for(const z of gapsOf(candles(m,tf),tf)) if(gueltig(z)&&z.dir===s.d) zonen.push(z);
-    for(const z of tieferZonen(m,s)) if(ST.gtf[z.tf]) zonen.push(z);
-  }
+  const gueltige=new Set((s.d?[...s.hoch,...tieferZonen(m,s)]:[]).map(zkey));
+  const zonen=[], andere=[];
+  for(const tf of TFS) if(ST.gtf[tf]) for(const z of gapsOf(candles(m,tf),tf)) (gueltige.has(zkey(z))?zonen:andere).push(z);
   const sichtbar=zonen.filter(z=>z.known<=t1&&(z.end||t1)>=t0);
+  const gestrichelt=andere.filter(z=>z.known<=t1&&(z.end||t1)>=t0);
+  const gueltigSet=new Set(sichtbar);
+  const alle=[...sichtbar,...gestrichelt].sort((a,b)=>a.t-b.t);
   const labelOk=new Set();
-  for(const tf of TFS) sichtbar.filter(z=>z.tf===tf).slice(-3).forEach(z=>labelOk.add(z));
+  for(const tf of TFS) alle.filter(z=>z.tf===tf).slice(-3).forEach(z=>labelOk.add(z));
   HITS=[];
-  for(const z of sichtbar){
+  for(const z of [...gestrichelt,...sichtbar]){
+    const gueltig=gueltigSet.has(z);
     const x1=X(Math.max(z.t,t0)), x2=X(Math.min(z.end||t1,t1)), y1=Y(z.hi), y2=Y(z.lo);
+    const top=Math.min(y1,y2), hgt=Math.max(y1,y2)-top;
     const w=Math.max(2,x2-x1), an=PICK.some(p=>zkey(p)===zkey(z));
-    HITS.push({x1,x2:x1+w,y1:Math.min(y1,y2),y2:Math.max(y1,y2),z});
-    g.fillStyle=z.dir>0?"rgba(34,197,94,0.13)":"rgba(244,63,94,0.13)";
-    g.fillRect(x1,y1,w,y2-y1);
+    HITS.push({x1,x2:x1+w,y1:top,y2:top+hgt,z});
+    if(gueltig){ g.fillStyle=z.dir>0?"rgba(34,197,94,0.13)":"rgba(244,63,94,0.13)"; g.fillRect(x1,top,w,hgt); }
     g.strokeStyle=an?"#ffffff":COL[z.tf]; g.lineWidth=an?3:1;
-    g.setLineDash(z.tf==="H1"||z.tf==="4H"?[]:[4,3]);
-    g.strokeRect(x1,y1,w,y2-y1);
+    g.setLineDash(gueltig?[]:[5,4]);
+    g.strokeRect(x1,top,w,hgt);
     g.setLineDash([]); g.lineWidth=1;
     if(labelOk.has(z)){
       g.fillStyle=COL[z.tf]; g.font="10px sans-serif";
-      g.fillText(`${z.tf} ${z.dir>0?"▲":"▼"} ${z.st}`,x1+3,Math.min(y1,y2)+11);
+      const gegen=gueltig&&z.dir!==s.d?" · gegen Trend":"";
+      g.fillText(`${z.tf} ${z.dir>0?"▲":"▼"} ${z.st}${gegen}`,x1+3,top+11);
     }
   }
 
@@ -369,13 +375,13 @@ function draw(){
   g.fillStyle="#8792a7"; g.font="10px sans-serif";
   for(let i=0;i<=4;i++){ const p=lo+(hi-lo)*i/4; g.fillText(fmtP(p),W-padR+4,Y(p)+3); }
 
-  $("info").innerHTML=`Kerzen ${ST.ctf}: ${tmS(cs[0].t)} bis ${tmS(cs[cs.length-1].t)} · ${ST.n} von ${full.length} sichtbar · gültige FVGs im Bild: ${sichtbar.length}${ST.ctf==="M5"&&s.d?" · S/D nur in Trendrichtung":""} · FVG nur aus fertigen Kerzen (Stand ${tmS(stichtag())})`;
+  $("info").innerHTML=`Kerzen ${ST.ctf}: ${tmS(cs[0].t)} bis ${tmS(cs[cs.length-1].t)} · ${ST.n} von ${full.length} sichtbar · gültige FVGs im Bild: ${sichtbar.length}${gestrichelt.length?` · gestrichelt (nicht gültig): ${gestrichelt.length}`:""}${ST.ctf==="M5"&&s.d?" · S/D nur in Trendrichtung":""} · FVG nur aus fertigen Kerzen (Stand ${tmS(stichtag())})`;
 }
 
 function renderSteps(){
   const m=mkt(); if(!m) return;
   const s=setup(m);
-  $("steps").innerHTML=`Jetzt: H1-Trend <b>${trName(s.tr)}</b>. ${s.d?`Gehaltene 1H/4H-FVGs in Trendrichtung: <b>${s.gehalten.length}</b>. Gültige 1H/4H-FVGs: <b>${s.hoch.length}</b>.`:"Kein Setup."}`;
+  $("steps").innerHTML=`Jetzt: H1-Trend <b>${trName(s.tr)}</b>. ${s.d?`Gehaltene 1H/4H-FVGs (auch gegen den Trend): <b>${s.gehalten.length}</b>. Gültige 1H/4H-FVGs: <b>${s.hoch.length}</b>.`:"Kein Setup."}`;
 }
 
 function renderList(){
@@ -386,7 +392,7 @@ function renderList(){
   rows.sort((a,b)=>TFS.indexOf(a.tf)-TFS.indexOf(b.tf)||b.t-a.t);
   LISTE=rows;
   const cls=st=>st==="gehalten"?"g":"m";
-  $("list").innerHTML=rows.length?`<table class="tbl"><tr><th>Zeit</th><th>TF</th><th>Richtung</th><th>Zone</th><th>Status</th></tr>${rows.map((z,i)=>`<tr class="pr" data-i="${i}"><td>${tmS(z.t)}</td><td>${z.tf}</td><td>${z.dir>0?"bullisch":"bärisch"}</td><td>${fmtP(z.lo)} – ${fmtP(z.hi)}</td><td class="${cls(z.st)}">${z.st}</td></tr>`).join("")}</table><div class="info">Nur gültige FVGs in Trendrichtung. Gebrochene und verfallene sind ausgeblendet. 5M/15M erscheinen nur nach einer gehaltenen 1H/4H-FVG.</div>`:`<div class="info">Keine gültige FVG in Trendrichtung.</div>`;
+  $("list").innerHTML=rows.length?`<table class="tbl"><tr><th>Zeit</th><th>TF</th><th>Richtung</th><th>Zone</th><th>Status</th></tr>${rows.map((z,i)=>`<tr class="pr" data-i="${i}"><td>${tmS(z.t)}</td><td>${z.tf}</td><td>${z.dir>0?"bullisch":"bärisch"}</td><td>${fmtP(z.lo)} – ${fmtP(z.hi)}</td><td class="${cls(z.st)}">${z.st}</td></tr>`).join("")}</table><div class="info">Gültig: in Trendrichtung (offen oder gehalten), gegen den Trend nur wenn gehalten. Gebrochene und verfallene sind ausgeblendet. 5M/15M erscheinen nur nach einer gehaltenen 1H/4H-FVG in deren Richtung.</div>`:`<div class="info">Keine gültige FVG in Trendrichtung.</div>`;
 }
 
 function renderBT(){
